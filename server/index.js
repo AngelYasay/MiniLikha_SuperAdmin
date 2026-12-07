@@ -4,6 +4,9 @@ import helmet from 'helmet'
 import morgan from 'morgan'
 import jwt from 'jsonwebtoken'
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import authRoutes from './routes/auth.js'
 import organizationsRoutes from './routes/organizations.js'
@@ -26,16 +29,40 @@ import { addSseClient, setOrgRealtimeHandler, startSupabaseRealtime } from './li
 import { startCodeAndDbAutoSync } from './lib/autoSync.js'
 import { ensureOrgRealtimePublications, scheduleOrgPull, startBackgroundOrgSyncJob, syncAllOrganizations } from './lib/orgSync.js'
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const distDir = path.resolve(__dirname, '../dist')
+const distIndex = path.join(distDir, 'index.html')
+
 const BOOT_ID = randomUUID()
 
 const app = express()
+const HOST = process.env.HOST || '0.0.0.0'
 const PORT = parseInt(process.env.PORT || '4000', 10)
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173'
+const allowedOrigins = new Set(
+  [
+    ...String(process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+      .split(',')
+      .map(s => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '',
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+  ]
+    .filter(Boolean)
+    .map(s => String(s).replace(/\/+$/, ''))
+)
 
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }))
+app.use(helmet({
+  contentSecurityPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+}))
 app.use(cors({
   origin: (origin, cb) => {
-    if (!origin || origin === CLIENT_ORIGIN || /^http:\/\/localhost:\d+$/.test(origin)) {
+    if (
+      !origin ||
+      allowedOrigins.has(origin.replace(/\/+$/, '')) ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+    ) {
       cb(null, true)
     } else {
       cb(new Error('Not allowed by CORS'))
@@ -47,15 +74,18 @@ app.use(morgan('dev'))
 app.use(express.json({ limit: '15mb' }))
 app.use(express.urlencoded({ extended: true, limit: '15mb' }))
 
-app.get('/api/health', async (_req, res) => {
-  res.json({
+const healthHandler = (_req, res) => {
+  res.status(200).json({
     ok: true,
     service: 'minilikha-server',
     bootId: BOOT_ID,
     supabaseConfigured: Boolean(getSupabase()),
     timestamp: new Date().toISOString(),
   })
-})
+}
+
+app.get('/health', healthHandler)
+app.get('/api/health', healthHandler)
 
 // Authenticated Server-Sent Events stream backed by Supabase Realtime
 app.get('/api/events', async (req, res) => {
@@ -110,7 +140,20 @@ app.use('/api/reports', reportsRoutes)
 app.use('/api/uploads', uploadsRoutes)
 app.use('/api/sync', syncRoutes)
 
-app.use(notFoundHandler)
+app.use('/api', notFoundHandler)
+
+if (fs.existsSync(distIndex)) {
+  app.use(express.static(distDir))
+  app.get('*', (_req, res) => {
+    res.sendFile(distIndex)
+  })
+} else {
+  app.get('/', (_req, res) => {
+    res.status(200).json({ ok: true, service: 'minilikha-server', health: '/api/health' })
+  })
+  app.use(notFoundHandler)
+}
+
 app.use(errorHandler)
 
 process.on('unhandledRejection', (reason) => {
@@ -132,8 +175,8 @@ function startMaintenanceScheduler() {
 }
 
 async function boot() {
-  const server = app.listen(PORT, () => {
-    console.log(`MiniLikha API server listening on http://localhost:${PORT}`)
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`MiniLikha API server listening on http://${HOST}:${PORT}`)
   })
   server.requestTimeout = 120000
   server.keepAliveTimeout = 65000
@@ -145,7 +188,9 @@ async function boot() {
     startSupabaseRealtime()
     startBackgroundOrgSyncJob()
     startMaintenanceScheduler()
-    startCodeAndDbAutoSync()
+    if (process.env.NODE_ENV !== 'production') {
+      startCodeAndDbAutoSync()
+    }
     ensureOrgRealtimePublications()
       .then(() => syncAllOrganizations({ triggerType: 'startup' }))
       .catch(err => console.warn('[initial org sync]', err.message))
