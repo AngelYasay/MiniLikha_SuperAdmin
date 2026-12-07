@@ -15,7 +15,8 @@ function getInternalPool() {
     internalPool = new pg.Pool({
       connectionString: dbUrl,
       ssl: { rejectUnauthorized: false },
-      max: 6,
+      max: process.env.VERCEL ? 2 : 6,
+      idleTimeoutMillis: process.env.VERCEL ? 10000 : 30000,
     })
     internalPool.on('error', (err) => {
       console.warn('[internalDb pool]', err.message)

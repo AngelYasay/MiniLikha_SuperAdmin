@@ -278,6 +278,7 @@ export default function App() {
       } catch {}
     }
 
+    let pollTimer = null
     const es = new EventSource(`${API_BASE}/events?token=${encodeURIComponent(token)}`)
     es.onerror = () => {
       hadDisconnectRef.current = true
@@ -286,6 +287,13 @@ export default function App() {
       try {
         const msg = JSON.parse(ev.data)
         if (msg?.type === 'connected') {
+          if (msg.serverless) {
+            es.close()
+            if (!pollTimer) {
+              pollTimer = setInterval(() => loadAllDataRef.current(false, { silent: true }), 30000)
+            }
+            return
+          }
           const prevBootId = bootIdRef.current
           if (msg.bootId) bootIdRef.current = msg.bootId
           if ((prevBootId && msg.bootId && prevBootId !== msg.bootId) || hadDisconnectRef.current) {
@@ -324,6 +332,7 @@ export default function App() {
     }
 
     return () => {
+      if (pollTimer) clearInterval(pollTimer)
       clearTimeout(syncTimerRef.current)
       es.close()
     }
