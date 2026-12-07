@@ -29,7 +29,6 @@ import { addSseClient, setOrgRealtimeHandler, startSupabaseRealtime } from './li
 import { startCodeAndDbAutoSync } from './lib/autoSync.js'
 import { ensureOrgRealtimePublications, scheduleOrgPull, startBackgroundOrgSyncJob, syncAllOrganizations } from './lib/orgSync.js'
 
-const IS_VERCEL = Boolean(process.env.VERCEL)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const distDir = path.resolve(__dirname, '../dist')
 const distIndex = path.join(distDir, 'index.html')
@@ -48,7 +47,6 @@ const allowedOrigins = new Set(
     process.env.RENDER_EXTERNAL_URL,
     process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '',
     process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
-    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
   ]
     .filter(Boolean)
     .map(s => String(s).replace(/\/+$/, ''))
@@ -63,7 +61,6 @@ app.use(cors({
     if (
       !origin ||
       allowedOrigins.has(origin.replace(/\/+$/, '')) ||
-      /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
       /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
     ) {
       cb(null, true)
@@ -112,10 +109,6 @@ app.get('/api/events', async (req, res) => {
     'Cache-Control': 'no-cache',
     Connection: 'keep-alive',
   })
-  if (IS_VERCEL) {
-    res.write(`data: ${JSON.stringify({ type: 'connected', bootId: BOOT_ID, serverless: true, ts: Date.now() })}\n\n`)
-    return res.end()
-  }
   res.write(`data: ${JSON.stringify({ type: 'connected', bootId: BOOT_ID, ts: Date.now() })}\n\n`)
 
   const filterOrgId = req.query.orgId ? String(req.query.orgId).trim() : null
@@ -206,8 +199,4 @@ async function boot() {
   }
 }
 
-if (!IS_VERCEL) {
-  boot()
-}
-
-export default app
+boot()
