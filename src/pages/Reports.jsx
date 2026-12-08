@@ -3,7 +3,7 @@ import { ResponsiveContainer, RadialBarChart, RadialBar, PolarAngleAxis } from '
 import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, parseLocalDate, productImage } from '../utils.jsx'
 import ReportPreview, { buildReport } from '../ReportPreview.jsx'
 import { ORG_HEX } from './OrgSection.jsx'
-import { PageHeader, CardHead, Icon } from '../ui.jsx'
+import { PageHeader, CardHead, Icon, Segmented } from '../ui.jsx'
 import { formatDate, useAppSettings } from '../settings.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
