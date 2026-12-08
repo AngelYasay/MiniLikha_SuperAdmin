@@ -57,6 +57,12 @@ export const staffApi = {
   remove: (id) => apiFetch(`/staff/${id}`, { method: 'DELETE' }),
 }
 
+export const suppliersApi = {
+  list: () => apiFetch('/suppliers'),
+  update: (id, body) => apiFetch(`/suppliers/${id}`, { method: 'PUT', body }),
+  remove: (id) => apiFetch(`/suppliers/${id}`, { method: 'DELETE' }),
+}
+
 export const notificationsApi = {
   list: () => apiFetch('/notifications'),
   create: (body) => apiFetch('/notifications', { method: 'POST', body }),

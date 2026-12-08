@@ -1,19 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import Layout from './Layout.jsx'
 import { AppSkeleton, PageSkeleton } from './Skeleton.jsx'
 import { Toast } from './utils.jsx'
 import LoginPage from './pages/Login.jsx'
-import Dashboard from './pages/Dashboard.jsx'
-import OrgDashboard from './pages/OrgDashboard.jsx'
-import Organizations from './pages/Organizations.jsx'
-import Products from './pages/Products.jsx'
-import Customers from './pages/Customers.jsx'
-import Transactions from './pages/Transactions.jsx'
-import Inventory from './pages/Inventory.jsx'
-import Reports from './pages/Reports.jsx'
-import Staff from './pages/Staff.jsx'
-import NotificationsPage from './pages/Notifications.jsx'
-import Settings from './pages/Settings.jsx'
 import { EMPTY_PROFILE } from './account.js'
 import { authApi } from './api/auth.js'
 import { clearAuthToken, getAuthToken, setUnauthorizedHandler } from './api/client.js'
@@ -39,6 +28,18 @@ import {
   syncApi,
   transactionsApi,
 } from './api/resources.js'
+
+const Dashboard = lazy(() => import('./pages/Dashboard.jsx'))
+const OrgDashboard = lazy(() => import('./pages/OrgDashboard.jsx'))
+const Organizations = lazy(() => import('./pages/Organizations.jsx'))
+const Products = lazy(() => import('./pages/Products.jsx'))
+const Customers = lazy(() => import('./pages/Customers.jsx'))
+const Transactions = lazy(() => import('./pages/Transactions.jsx'))
+const Inventory = lazy(() => import('./pages/Inventory.jsx'))
+const Reports = lazy(() => import('./pages/Reports.jsx'))
+const Staff = lazy(() => import('./pages/Staff.jsx'))
+const NotificationsPage = lazy(() => import('./pages/Notifications.jsx'))
+const Settings = lazy(() => import('./pages/Settings.jsx'))
 
 const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 
@@ -272,6 +273,7 @@ export default function App() {
           tasks.push(activityLogsApi.list().then(r => setActivityLogs(r.activityLogs || [])))
         }
         await Promise.all(tasks)
+        if (tables.has('suppliers')) window.dispatchEvent(new Event('suppliers:changed'))
         if (notice?.updatedBy) {
           showToast({ msg: `Updated by ${notice.updatedBy}`, type: 'info' })
         }
@@ -847,7 +849,7 @@ export default function App() {
 
   return (
     <Layout account={account} avatar={avatar} page={page} setPage={handleNav} openOrg={openOrg} onSelectSearchResult={openSearchResult} data={{ orgs, products, customers, transactions, inventory, materials, staff }} toast={toast} setToast={setToast} notifications={notifications} setNotifications={setNotifications} onMarkNotificationRead={handleMarkNotificationRead} onMarkAllRead={handleMarkAllRead} onDeleteNotification={handleDeleteNotification} openNotification={openNotification}>
-      {renderPage()}
+      <Suspense fallback={<PageSkeleton page={page} />}>{renderPage()}</Suspense>
     </Layout>
   )
 }

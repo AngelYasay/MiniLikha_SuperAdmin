@@ -102,6 +102,21 @@ export function mapMaterial(row) {
   }
 }
 
+export function mapSupplier(row) {
+  return {
+    id: row.id,
+    orgId: row.org_id,
+    name: row.name,
+    contactPerson: row.contact_person || '',
+    email: row.email || '',
+    phone: row.phone || '',
+    address: row.address || '',
+    notes: row.notes || '',
+    createdAt: row.created_at || null,
+    updatedAt: row.updated_at || null,
+  }
+}
+
 export function mapCustomer(row) {
   return {
     id: row.id,

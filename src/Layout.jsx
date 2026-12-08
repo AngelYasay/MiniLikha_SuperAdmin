@@ -7,7 +7,7 @@ import NotificationBell from './topbar/NotificationBell.jsx'
 import UserMenu from './topbar/UserMenu.jsx'
 import LogoutDialog from './topbar/LogoutDialog.jsx'
 
-const SHORT_LABELS = { dashboard: 'Home', organizations: 'Orgs', products: 'Products', inventory: 'Stock', transactions: 'Sales', customers: 'Clients', reports: 'Report', staff: 'Staff', settings: 'Settings' }
+const SHORT_LABELS = { dashboard: 'Home', organizations: 'Orgs', products: 'Products', inventory: 'Stock', transactions: 'Sales', customers: 'Clients', reports: 'Reports', staff: 'Staff', settings: 'Settings' }
 
 // Settings stays in the desktop sidebar; on mobile it lives in the profile menu
 const MOBILE_ITEMS = SIDEBAR_ITEMS.filter(item => item.key !== 'settings')

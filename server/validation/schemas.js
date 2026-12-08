@@ -140,6 +140,17 @@ export const staffSchema = z.object({
 
 export const staffUpdateSchema = staffSchema.partial()
 
+const supplierFields = z.object({
+  name: z.string().trim().min(1).max(200),
+  contactPerson: z.string().trim().max(200).optional(),
+  email: z.union([z.string().trim().email(), z.literal('')]).optional(),
+  phone: z.string().trim().max(80).optional(),
+  address: z.string().trim().max(500).optional(),
+  notes: z.string().trim().max(2000).optional(),
+})
+
+export const supplierUpdateSchema = supplierFields.partial()
+
 export const notificationSchema = z.object({
   text: z.string().min(1),
   type: z.enum(['info', 'success', 'warning']).optional(),

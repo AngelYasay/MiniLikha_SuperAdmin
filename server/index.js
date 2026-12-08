@@ -15,6 +15,7 @@ import { inventoryRouter, materialsRouter } from './routes/inventory.js'
 import customersRoutes from './routes/customers.js'
 import transactionsRoutes from './routes/transactions.js'
 import staffRoutes from './routes/staff.js'
+import suppliersRoutes from './routes/suppliers.js'
 import notificationsRoutes from './routes/notifications.js'
 import { activityLogsRouter, settingsRouter, securityQuestionsRouter } from './routes/settings.js'
 import reportsRoutes from './routes/reports.js'
@@ -132,6 +133,7 @@ app.use('/api/materials', materialsRouter)
 app.use('/api/customers', customersRoutes)
 app.use('/api/transactions', transactionsRoutes)
 app.use('/api/staff', staffRoutes)
+app.use('/api/suppliers', suppliersRoutes)
 app.use('/api/notifications', notificationsRoutes)
 app.use('/api/settings', settingsRouter)
 app.use('/api/security-questions', securityQuestionsRouter)

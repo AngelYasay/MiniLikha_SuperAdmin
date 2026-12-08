@@ -1,19 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, RadialBarChart, RadialBar, PolarAngleAxis } from 'recharts'
-import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, pesoAxis, netSales, parseLocalDate, productImage } from '../utils.jsx'
-import ReportPreview, { buildReport, downloadCSV } from '../ReportPreview.jsx'
+import { ResponsiveContainer, RadialBarChart, RadialBar, PolarAngleAxis } from 'recharts'
+import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, parseLocalDate, productImage } from '../utils.jsx'
+import ReportPreview, { buildReport } from '../ReportPreview.jsx'
 import { ORG_HEX } from './OrgSection.jsx'
-import { PageHeader, KpiCard, Segmented, CardHead, Icon } from '../ui.jsx'
-import { formatDate, formatDateTime, useAppSettings } from '../settings.js'
+import { PageHeader, CardHead, Icon } from '../ui.jsx'
+import { formatDate, useAppSettings } from '../settings.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const monthKey = (d) => `${d.getFullYear()}-${d.getMonth()}`
-const tip = { borderRadius: 12, border: '1px solid var(--border)', fontSize: 12, boxShadow: '0 8px 24px rgba(51,44,46,0.08)' }
 const pct = (a, b) => (b ? Math.round(((a - b) / b) * 1000) / 10 : 0)
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 const MODES = [['day', 'Daily'], ['month', 'Monthly'], ['quarter', 'Quarterly'], ['year', 'Yearly']]
-const UNIT = { day: 'day', month: 'month', quarter: 'quarter', year: 'year' }
 
 // Period helpers. A period is { mode, year, month, day } — quarter derives from month.
 const startOf = (p) => p.mode === 'day' ? new Date(p.year, p.month, p.day) : p.mode === 'month' ? new Date(p.year, p.month, 1) : p.mode === 'quarter' ? new Date(p.year, Math.floor(p.month / 3) * 3, 1) : new Date(p.year, 0, 1)
@@ -150,29 +148,12 @@ export default function Reports({ orgs, transactions, products, inventory, custo
   }, [transactions])
   const label = periodLabel(period)
   const prevPeriod = shift(period, -1)
-  const note = `vs last ${UNIT[period.mode]}`
   const scopeName = scope === 'All' ? 'All Organizations' : scope
-
   const inScope = transactions.filter(t => scope === 'All' || t.org === scope)
   const cur = inScope.filter(t => inPeriod(t.date, period))
   const prev = inScope.filter(t => inPeriod(t.date, prevPeriod))
   const paid = (l) => l.filter(t => t.status === 'Success')
   const sum = (l, k = 'amount') => l.reduce((s, t) => s + t[k], 0)
-  const avg = (l) => (paid(l).length ? sum(paid(l)) / paid(l).length : 0)
-
-  // Sales overview: break the selected period into smaller buckets
-  const buckets = (() => {
-    const s0 = startOf(period)
-    if (period.mode === 'year') return MONTHS.map((m, i) => ({ label: m, p: { mode: 'month', year: period.year, month: i, day: 1 } }))
-    if (period.mode === 'quarter') return [0, 1, 2].map(i => ({ label: MONTHS[s0.getMonth() + i], p: { mode: 'month', year: period.year, month: s0.getMonth() + i, day: 1 } }))
-    if (period.mode === 'month') return Array.from({ length: new Date(period.year, period.month + 1, 0).getDate() }, (_, i) => ({ label: `${i + 1}`, p: { mode: 'day', year: period.year, month: period.month, day: i + 1 } }))
-    return Array.from({ length: 7 }, (_, i) => { const p = shift({ ...period, mode: 'day' }, i - 6); return { label: `${MONTHS[p.month]} ${p.day}`, p } })
-  })()
-  const overviewData = buckets.map(b => {
-    const l = inScope.filter(t => inPeriod(t.date, b.p))
-    return { label: b.label, Gross: sum(l), Paid: sum(paid(l)) }
-  })
-  const overviewSub = { year: `Monthly breakdown of ${label}`, quarter: `Monthly breakdown of ${label}`, month: `Daily breakdown of ${label}`, day: `Last 7 days ending ${label}` }[period.mode]
 
   // Product statistic: units sold per organization in the selected period
   const scopedOrgs = scope === 'All' ? orgs : orgs.filter(o => o.name === scope)
@@ -191,53 +172,15 @@ export default function Reports({ orgs, transactions, products, inventory, custo
   const maxBuyers = Math.max(1, ...buyers.map(b => b.count))
 
   const generate = (title) => setPreview({ title, scope: scopeName, period: label, ...buildReport(title, scope === 'All' ? 'All Organizations' : scope, data, (d) => inPeriod(d, period)) })
-  const exportCSV = (key, label) => {
-    const inOrgScope = (org) => scope === 'All' || org === scope
-    let cols = []
-    let rows = []
-
-    if (key === 'products') {
-      const list = products.filter(p => inOrgScope(p.org))
-      cols = ['Product ID', 'Name', 'Organization', 'Category', 'Retail Price', 'Cost', 'Stock', 'Min Stock', 'Status']
-      rows = list.map(p => [p.sku, p.name, p.org, p.category, p.retail, p.cost, p.stock, p.minStock ?? 10, p.status])
-    } else if (key === 'customers') {
-      const list = scope === 'All' ? customers : customers.filter(c => (c.orgs || []).includes(scope))
-      cols = ['Customer ID', 'Name', 'Email', 'Phone', 'Organizations', 'Total Orders', 'Total Spent', 'Last Order']
-      rows = list.map(c => [`CUS-${String(customers.indexOf(c) + 1).padStart(3, '0')}`, c.name, c.email || '', c.phone || '', (c.orgs || []).join('; '), c.orders ?? 0, c.total ?? 0, formatDate(c.last, settings)])
-    } else if (key === 'transactions') {
-      const list = transactions.filter(t => inOrgScope(t.org))
-      cols = ['Invoice ID', 'Date', 'Customer', 'Organization', 'Division', 'Products', 'Line Items', 'Qty', 'Subtotal', 'Tax Rate (%)', 'Tax Amount', 'Total Amount', 'Payment Method', 'Status']
-      rows = list.map(t => [
-        t.id,
-        formatDate(t.date, settings),
-        t.customer,
-        t.org,
-        t.division || '',
-        t.product || '',
-        (t.lineItems || []).map(li => `${li.name} x${li.qty}`).join('; '),
-        t.items ?? 0,
-        t.subtotal ?? 0,
-        t.taxRate ?? 12,
-        t.taxAmount ?? 0,
-        t.amount ?? 0,
-        t.payment || '',
-        t.status,
-      ])
-    } else if (key === 'inventory') {
-      const list = inventory.filter(i => inOrgScope(i.org))
-      cols = ['Item ID', 'Name', 'Organization', 'Category', 'Stock', 'Min Stock', 'Unit', 'Status', 'Last Updated']
-      rows = list.map(i => [i.sku, i.name, i.org, i.category, i.stock, i.reorder ?? 10, i.unit || 'units', i.status, formatDateTime(i.updatedAt || i.audited, settings)])
-    }
-
-    if (!rows.length) { toast({ msg: `No ${key} to export.`, type: 'error' }); return }
-    downloadCSV(`minilikha-${key}.csv`, cols, rows)
-    toast({ msg: `${label} downloaded.`, type: 'success' })
-  }
   const imgFor = (t) => productImage(products, t.product, t.org)
+
+  if (preview) {
+    return <ReportPreview report={preview} orgs={orgs} onClose={() => setPreview(null)} toast={toast} />
+  }
 
   return (
     <div>
-      <PageHeader eyebrow="Business Intelligence" title="Sales Report" sub={`Performance for ${scopeName} · ${label}`}>
+      <PageHeader eyebrow="Business Intelligence" title="Reports" sub={`Performance and business records for ${scopeName} · ${label}`}>
         <select className="pill-select" style={{ padding: '8px 12px', fontSize: 13 }} value={scope} onChange={e => setScope(e.target.value)} aria-label="Organization">
           <option value="All">All Organizations</option>
           {orgs.map(o => <option key={o.id}>{o.name}</option>)}
@@ -245,94 +188,87 @@ export default function Reports({ orgs, transactions, products, inventory, custo
         <PeriodPicker value={period} onChange={(next) => { userPickedPeriodRef.current = true; setPeriod(next) }} txDates={txDates} />
       </PageHeader>
 
-      <div className="grid grid-cols-4 gap-4 mb-4 stagger">
-        <KpiCard note={note} icon="revenue" label="Total Sales" value={peso(netSales(cur, orgs))} trend={`${Math.abs(pct(netSales(cur, orgs), netSales(prev, orgs)))}%`} up={netSales(cur, orgs) >= netSales(prev, orgs)} />
-        <KpiCard note={note} icon="orders" label="Total Orders" value={cur.length} trend={`${Math.abs(pct(cur.length, prev.length))}%`} up={cur.length >= prev.length} />
-        <KpiCard note={note} icon="box" label="Total Sold Products" value={`${sum(paid(cur), 'items')} units`} trend={`${Math.abs(pct(sum(paid(cur), 'items'), sum(paid(prev), 'items')))}%`} up={sum(paid(cur), 'items') >= sum(paid(prev), 'items')} />
-        <KpiCard note={note} icon="trend" label="Average Order" value={peso(avg(cur))} trend={`${Math.abs(pct(avg(cur), avg(prev)))}%`} up={avg(cur) >= avg(prev)} />
-      </div>
-
-      <div className="grid grid-cols-3 gap-4 mb-4">
-        <div className="card col-span-2">
-          <CardHead title="Sales Overview" sub={overviewSub}>
-            <span className="flex items-center gap-3 text-xs mr-2" style={{ color: 'var(--text-muted)' }}>
-              <span className="flex items-center gap-1.5"><span style={{ width: 8, height: 8, borderRadius: 2, background: 'var(--primary-dark)' }} />Gross</span>
-              <span className="flex items-center gap-1.5"><span style={{ width: 8, height: 8, borderRadius: 2, background: 'var(--primary-soft)' }} />Paid</span>
+      <>
+      <div className="grid grid-cols-4 gap-3 mb-4 stagger">
+        {[
+          { title: 'Sales Performance Report', type: 'sales' },
+          { title: 'Inventory Health Report', type: 'inventory' },
+          { title: 'Customer Analytics Report', type: 'customers' },
+          { title: 'Financial Summary Report', type: 'finance' },
+        ].map(report => (
+          <button key={report.title} onClick={() => generate(report.title)} className="olap-op min-w-0 text-left"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: '8px 10px' }}>
+            <span className="kpi-icon flex-shrink-0" style={{ width: 30, height: 30, borderRadius: 9 }}><ReportIcon type={report.type} /></span>
+            <span className="min-w-0">
+              <span className="block text-xs font-semibold">{report.title}</span>
+              <span className="block" style={{ color: 'var(--text-muted)', fontSize: 11 }}>Preview & download</span>
             </span>
-          </CardHead>
-          <ResponsiveContainer width="100%" height={240}>
-            <BarChart data={overviewData} margin={{ top: 4, right: 4, left: 0, bottom: 0 }} barGap={4} barCategoryGap={buckets.length > 12 ? '20%' : '30%'}>
-              <CartesianGrid stroke="var(--track)" vertical={false} strokeDasharray="5 5" />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} width={56} tickFormatter={v => pesoAxis(v)} />
-              <Tooltip cursor={{ fill: 'var(--tint)' }} contentStyle={tip} formatter={(v, n) => [peso(v), n]} />
-              <Bar dataKey="Gross" fill="var(--primary-dark)" radius={[6, 6, 0, 0]} maxBarSize={14} animationDuration={700} />
-              <Bar dataKey="Paid" fill="var(--primary-soft)" radius={[6, 6, 0, 0]} maxBarSize={14} animationDuration={700} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+          </button>
+        ))}
+      </div>
 
-        <div className="card">
-          <CardHead title="Product Statistic" sub={`Units sold · ${label}`} />
-          <div className="flex flex-wrap items-center gap-3">
-            <div style={{ width: 150, height: 150, flexShrink: 0 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <RadialBarChart data={orgUnits} innerRadius="38%" outerRadius="100%" startAngle={90} endAngle={-270} barSize={11}>
-                  <PolarAngleAxis type="number" domain={[0, ringMax]} tick={false} />
-                  <RadialBar dataKey="value" background={{ fill: 'var(--track)' }} cornerRadius={8} animationDuration={800} />
-                </RadialBarChart>
-              </ResponsiveContainer>
-            </div>
-            <div>
-              <div className="font-extrabold" style={{ fontSize: 28, letterSpacing: '-0.02em' }}>{totalUnits.toLocaleString()}</div>
-              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Product sales</div>
-            </div>
-          </div>
-          <div className="mt-3">
-            {orgUnits.map(o => (
-              <div key={o.name} className="flex items-center gap-2 py-1.5 text-xs">
-                <span style={{ width: 10, height: 10, borderRadius: 3, background: o.fill }} />
-                <span className="flex-1 font-medium">{o.name}</span>
-                <span className="font-semibold">{o.value}</span>
-                <span className="font-semibold rounded-md px-1.5" style={{ background: o.change >= 0 ? '#dcfce7' : '#fee2e2', color: o.change >= 0 ? '#16a34a' : '#dc2626' }}>{o.change >= 0 ? '+' : ''}{o.change}%</span>
-              </div>
-            ))}
-          </div>
+      <div className="card mb-4" style={{ overflow: 'visible' }}>
+        <CardHead title="Recent Orders" sub={`${cur.length} order${cur.length === 1 ? '' : 's'} in ${label}`} />
+        <div style={{ overflowX: 'auto' }}>
+          <table className="table-soft" style={{ width: '100%', minWidth: 980 }}>
+            <thead><tr><th>Order No.</th><th>Product</th><th>Organization</th><th>Date</th><th>Price</th><th>Status</th></tr></thead>
+            <tbody>
+              {cur.map(t => (
+                <tr key={t.id}>
+                  <td className="font-mono text-xs" style={{ color: 'var(--primary)', fontWeight: 600 }}>#{t.id.replace('TXN-', '')}</td>
+                  <td>
+                    <div className="flex items-center gap-2.5">
+                      <ProductThumb src={imgFor(t)} name={t.product || ''} size={36} />
+                      <div><div className="text-sm font-medium">{t.product}</div><div className="text-xs" style={{ color: 'var(--text-muted)' }}>{t.items} item{t.items > 1 ? 's' : ''} · {t.customer}</div></div>
+                    </div>
+                  </td>
+                  <td><OrgBadge name={t.org} /></td>
+                  <td className="text-xs whitespace-nowrap">{formatDate(t.date, settings)}</td>
+                  <td className="font-semibold">{peso(t.amount)}</td>
+                  <td><StatusBadge s={t.status} /></td>
+                </tr>
+              ))}
+              {cur.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>No orders in {label}.</td></tr>}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-4 mb-4">
-        <div className="card col-span-2">
-          <CardHead title="Recent Orders" sub={`${cur.length} order${cur.length === 1 ? '' : 's'} in ${label}`} />
-          <div style={{ maxHeight: 330, overflow: 'auto' }}>
-            <table className="table-soft">
-              <thead><tr><th>Order No.</th><th>Product</th><th>Organization</th><th>Date</th><th>Price</th><th>Status</th></tr></thead>
-              <tbody>
-                {cur.map(t => (
-                  <tr key={t.id}>
-                    <td className="font-mono text-xs" style={{ color: 'var(--primary)', fontWeight: 600 }}>#{t.id.replace('TXN-', '')}</td>
-                    <td>
-                      <div className="flex items-center gap-2.5">
-                        <ProductThumb src={imgFor(t)} name={t.product || ''} size={36} />
-                        <div><div className="text-sm font-medium">{t.product}</div><div className="text-xs" style={{ color: 'var(--text-muted)' }}>{t.items} item{t.items > 1 ? 's' : ''} · {t.customer}</div></div>
-                      </div>
-                    </td>
-                    <td><OrgBadge name={t.org} /></td>
-                    <td className="text-xs whitespace-nowrap">{formatDate(t.date, settings)}</td>
-                    <td className="font-semibold">{peso(t.amount)}</td>
-                    <td><StatusBadge s={t.status} /></td>
-                  </tr>
-                ))}
-                {cur.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>No orders in {label}.</td></tr>}
-              </tbody>
-            </table>
+      <div className="grid grid-cols-3 gap-4 mb-4 items-stretch">
+        <div className="card col-span-2 flex flex-col">
+          <CardHead title="Product Statistic" sub={`Units sold · ${label}`} />
+          <div className="grid grid-cols-2 gap-4 flex-1 items-center">
+            <div className="flex items-center justify-center gap-3 min-w-0">
+              <div style={{ width: 150, height: 150, flexShrink: 0 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <RadialBarChart data={orgUnits} innerRadius="38%" outerRadius="100%" startAngle={90} endAngle={-270} barSize={11}>
+                    <PolarAngleAxis type="number" domain={[0, ringMax]} tick={false} />
+                    <RadialBar dataKey="value" background={{ fill: 'var(--track)' }} cornerRadius={8} animationDuration={800} />
+                  </RadialBarChart>
+                </ResponsiveContainer>
+              </div>
+              <div>
+                <div className="font-extrabold" style={{ fontSize: 28, letterSpacing: '-0.02em' }}>{totalUnits.toLocaleString()}</div>
+                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Product sales</div>
+              </div>
+            </div>
+            <div className="min-w-0">
+              {orgUnits.map(o => (
+                <div key={o.name} className="flex items-center gap-2 py-1.5 text-xs">
+                  <span style={{ width: 10, height: 10, borderRadius: 3, background: o.fill, flexShrink: 0 }} />
+                  <span className="flex-1 font-medium min-w-0">{o.name}</span>
+                  <span className="font-semibold">{o.value}</span>
+                  <span className="font-semibold rounded-md px-1.5" style={{ background: o.change >= 0 ? '#dcfce7' : '#fee2e2', color: o.change >= 0 ? '#16a34a' : '#dc2626' }}>{o.change >= 0 ? '+' : ''}{o.change}%</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="card">
+        <div className="card flex flex-col">
           <CardHead title="Customer Growth" sub={`Unique buyers · ${label}`} />
-          <div className="relative mx-auto" style={{ width: 210, height: 150 }}>
-            <div className="absolute flex flex-col items-center justify-center rounded-full text-white font-bold" style={{ width: 104, height: 104, left: 74, top: 4, background: 'var(--primary-dark)' }}>
+          <div className="relative mx-auto flex-shrink-0" style={{ width: 240, height: 190, maxWidth: '100%' }}>
+            <div className="absolute flex flex-col items-center justify-center rounded-full text-white font-bold" style={{ width: 104, height: 104, left: 68, top: 4, background: 'var(--primary-dark)' }}>
               <span style={{ fontSize: 22 }}>{totalBuyers}</span><span style={{ fontSize: 10, opacity: 0.85 }}>total</span>
             </div>
             {buyers.map((b, i) => {
@@ -356,29 +292,7 @@ export default function Reports({ orgs, transactions, products, inventory, custo
         </div>
       </div>
 
-      <div className="card">
-        <CardHead title="Reports & Exports" sub={`Generate printable reports for ${scopeName}, or download raw data`} />
-        <div className="grid grid-cols-4 gap-3 mb-4 reports-export-grid">
-          {[
-            { title: 'Sales Performance Report', type: 'sales' },
-            { title: 'Inventory Health Report', type: 'inventory' },
-            { title: 'Customer Analytics Report', type: 'customers' },
-            { title: 'Financial Summary Report', type: 'finance' },
-          ].map(r => (
-            <button key={r.title} onClick={() => generate(r.title)} className="olap-op min-w-0 text-left" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <span className="kpi-icon flex-shrink-0" style={{ width: 36, height: 36, borderRadius: 11 }}><ReportIcon type={r.type} /></span>
-              <span className="min-w-0"><span className="block text-sm font-semibold">{r.title}</span><span className="block text-xs" style={{ color: 'var(--text-muted)' }}>Preview & download</span></span>
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {[['products', 'Products CSV'], ['customers', 'Customers CSV'], ['transactions', 'Transactions CSV'], ['inventory', 'Inventory CSV']].map(([k, l]) => (
-            <button key={k} className="chip" onClick={() => exportCSV(k, l)}><Icon name="download" size={13} /> {l}</button>
-          ))}
-        </div>
-      </div>
-
-      {preview && <ReportPreview report={preview} orgs={orgs} onClose={() => setPreview(null)} toast={toast} />}
+      </>
     </div>
   )
 }

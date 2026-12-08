@@ -5,7 +5,7 @@ export const SIDEBAR_ITEMS = [
   { key: 'inventory',     label: 'Inventory' },
   { key: 'transactions',  label: 'Sales Management' },
   { key: 'customers',     label: 'Customers' },
-  { key: 'reports',       label: 'Sales Report' },
+  { key: 'reports',       label: 'Reports' },
   { key: 'staff',         label: 'Staff' },
   { key: 'settings',      label: 'Settings' },
 ]

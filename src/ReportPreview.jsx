@@ -1,4 +1,4 @@
-import { Portal, peso, netSales } from './utils.jsx'
+import { peso, netSales } from './utils.jsx'
 import { formatDate, formatDateTime, getBusinessForScope, getSettings, useAppSettings } from './settings.js'
 import logo from './assets/minilikha-logo.png'
 
@@ -80,53 +80,51 @@ export default function ReportPreview({ report, orgs = [], onClose, toast }) {
   }
 
   return (
-    <Portal>
-      <div className="modal-overlay" onClick={onClose}>
-        <div className="card" style={{ width: 'min(1040px, 94vw)', maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', padding: 0 }} onClick={e => e.stopPropagation()}>
-          <div className="flex flex-wrap justify-between items-center gap-2" style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)' }}>
-            <div>
-              <div className="font-bold">Report Preview</div>
-              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>{rows.length} rows · review before downloading</div>
-            </div>
-            <div className="flex flex-wrap gap-2 items-center">
-              <button className="btn-ghost" style={{ padding: '6px 14px', fontSize: 13 }} onClick={printPdf}>Print / Save PDF</button>
-              <button className="btn-primary" style={{ padding: '6px 14px', fontSize: 13 }} onClick={download}>↓ Download CSV</button>
-              <button onClick={onClose} style={{ fontSize: 18, color: 'var(--text-muted)', marginLeft: 6 }}>✕</button>
-            </div>
+    <div className="report-full-page">
+      <div className="card mb-4">
+        <div className="flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <div className="font-bold">Report Preview</div>
+            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>{rows.length} rows · {title}</div>
           </div>
-          <div className="report-preview-body" style={{ overflow: 'auto', padding: 24, background: 'var(--bg)' }}>
-            <div id="report-doc" style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 12, padding: 28, maxWidth: '100%', overflow: 'hidden' }}>
-              <div className="flex flex-wrap justify-between items-start gap-3" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <div>
-                  <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>{title}</h2>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>{scope}{period ? ` · ${period}` : ''} · Generated {generated}</div>
-                  {biz.company && <div style={{ fontSize: 12, fontWeight: 600, marginTop: 6 }}>{biz.company}{biz.tin ? ` · TIN: ${biz.tin}` : ''}</div>}
-                  {contactLine && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{contactLine}</div>}
-                </div>
-                <img src={logo} alt="MiniLikha" style={{ height: 44, objectFit: 'contain' }} />
-              </div>
-              <div className="sum grid gap-3" style={{ margin: '18px 0', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
-                {summary.map(([k, v]) => (
-                  <div key={k} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' }}>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{k}</div>
-                    <div style={{ fontSize: 16, fontWeight: 700 }}>{v}</div>
-                  </div>
-                ))}
-              </div>
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', minWidth: 0 }}>
-                  <thead><tr>{columns.map(c => <th key={c}>{c.toUpperCase()}</th>)}</tr></thead>
-                  <tbody>
-                    {rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className="text-xs">{v}</td>)}</tr>)}
-                    {rows.length === 0 && <tr><td colSpan={columns.length} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No records for this scope.</td></tr>}
-                  </tbody>
-                </table>
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 16 }}>{biz.company || 'MiniLikha Admin Management System'} · Confidential</div>
-            </div>
+          <div className="flex flex-wrap gap-2 items-center">
+            <button className="btn-ghost" style={{ padding: '6px 14px', fontSize: 13 }} onClick={onClose}>Back to Reports</button>
+            <button className="btn-ghost" style={{ padding: '6px 14px', fontSize: 13 }} onClick={printPdf}>Print / Save PDF</button>
+            <button className="btn-primary" style={{ padding: '6px 14px', fontSize: 13 }} onClick={download}>↓ Download CSV</button>
           </div>
         </div>
       </div>
-    </Portal>
+      <div className="report-preview-body" style={{ overflow: 'auto' }}>
+        <div id="report-doc" style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 12, padding: 28, width: '100%', maxWidth: '100%', overflow: 'hidden' }}>
+          <div className="flex flex-wrap justify-between items-start gap-3" style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <div>
+              <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>{title}</h2>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>{scope}{period ? ` · ${period}` : ''} · Generated {generated}</div>
+              {biz.company && <div style={{ fontSize: 12, fontWeight: 600, marginTop: 6 }}>{biz.company}{biz.tin ? ` · TIN: ${biz.tin}` : ''}</div>}
+              {contactLine && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{contactLine}</div>}
+            </div>
+            <img src={logo} alt="MiniLikha" style={{ height: 44, objectFit: 'contain' }} />
+          </div>
+          <div className="sum grid gap-3" style={{ margin: '18px 0', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
+            {summary.map(([k, v]) => (
+              <div key={k} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{k}</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }}>{v}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', minWidth: 0 }}>
+              <thead><tr>{columns.map(c => <th key={c}>{c.toUpperCase()}</th>)}</tr></thead>
+              <tbody>
+                {rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className="text-xs">{v}</td>)}</tr>)}
+                {rows.length === 0 && <tr><td colSpan={columns.length} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No records for this scope.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 16 }}>{biz.company || 'MiniLikha Admin Management System'} · Confidential</div>
+        </div>
+      </div>
+    </div>
   )
 }
