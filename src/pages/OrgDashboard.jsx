@@ -26,20 +26,37 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
     const tx = dated.filter(t => t.d.getFullYear() === d.getFullYear() && t.d.getMonth() === d.getMonth())
     return { month: MONTH_NAMES[d.getMonth()], sales: netSales(tx, orgs), orders: tx.length }
   })
-  const defaultMinStock = parseInt(org?.threshold, 10)
-  const fallbackMinStock = isNaN(defaultMinStock) ? 10 : defaultMinStock
-  const stockData = [...orgProducts].sort((a, b) => a.stock - b.stock).slice(0, 12).map((p, i, arr) => {
-    const short = p.name.split(' ').slice(0, 2).join(' ')
-    const dup = arr.filter(q => q.name.split(' ').slice(0, 2).join(' ') === short).length > 1
-    // recharts keys ticks by their label, so labels must be unique
-    return {
-      id: p.sku || String(p.id),
-      name: p.name,
-      short: dup ? `${short} ${p.name.split(' ').slice(2).map(w => w[0]).join('')}`.trim() + (arr.slice(0, i).some(q => q.name === p.name) ? ` ${i}` : '') : short,
-      stock: p.stock,
-      minStock: Number(p.minStock ?? fallbackMinStock),
+  const productNames = new Map(orgProducts.map(p => [String(p.name || '').trim().toLowerCase(), p.name]))
+  const salesByProduct = new Map()
+  for (const tx of orgTx) {
+    if (tx.status !== 'Success') continue
+    for (const item of tx.lineItems || []) {
+      const key = String(item.name || '').trim().toLowerCase()
+      if (!key || !productNames.has(key)) continue
+      salesByProduct.set(key, (salesByProduct.get(key) || 0) + item.qty)
     }
-  })
+  }
+  const hasSuccessfulLineItems = orgTx.some(tx => tx.status === 'Success' && tx.lineItems?.length)
+  const usedShortLabels = new Set()
+  const salesData = [...salesByProduct.entries()]
+    .map(([key, unitsSold]) => ({ id: key, name: productNames.get(key), unitsSold }))
+    .sort((a, b) => b.unitsSold - a.unitsSold || a.name.localeCompare(b.name))
+    .slice(0, 12)
+    .map((product, i) => {
+      const base = product.name.split(' ').slice(0, 2).join(' ')
+      let short = base
+      if (usedShortLabels.has(short)) {
+        const initials = product.name.split(' ').slice(2).map(w => w[0]).join('')
+        short = `${base} ${initials || i + 1}`.trim()
+        let suffix = 2
+        while (usedShortLabels.has(short)) short = `${base} ${suffix++}`
+      }
+      usedShortLabels.add(short)
+      return {
+        ...product,
+        short,
+      }
+    })
   const monthSales = trend[5].sales
   const salesGrowth = trend[4].sales ? Math.round(((monthSales - trend[4].sales) / trend[4].sales) * 100) : 0
   const totalOrders = orgTx.length
@@ -124,18 +141,24 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
       </div>
 
       <div key={orgName + '-stock'} className="card mb-4 page-enter">
-        <div className="font-semibold text-sm mb-2">Product Stock Levels · lowest 12</div>
-        <ResponsiveContainer width="100%" height={230}>
-          <BarChart data={stockData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-            <CartesianGrid stroke="var(--track)" vertical={false} />
-            <XAxis dataKey="short" interval={0} angle={-30} textAnchor="end" height={56} tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
-            <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
-            <Tooltip {...tip} cursor={{ fill: '#FFF0F4' }} formatter={v => [`${v} units`, 'Stock']} labelFormatter={l => stockData.find(d => d.short === l)?.name || l} />
-            <Bar dataKey="stock" radius={[6, 6, 0, 0]} animationDuration={900}>
-              {stockData.map((d, i) => <Cell key={d.id} fill={d.stock <= d.minStock ? '#F59E0B' : pal.stock[i % pal.stock.length]} />)}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
+        <div className="font-semibold text-sm mb-2">Top-Selling Products · top 12</div>
+        {salesData.length ? (
+          <ResponsiveContainer width="100%" height={230}>
+            <BarChart data={salesData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <CartesianGrid stroke="var(--track)" vertical={false} />
+              <XAxis dataKey="short" interval={0} angle={-30} textAnchor="end" height={56} tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
+              <YAxis label={{ value: 'Units Sold', angle: -90, position: 'insideLeft', fill: 'var(--text-muted)', fontSize: 11 }} tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} width={56} />
+              <Tooltip {...tip} cursor={{ fill: '#FFF0F4' }} formatter={v => [`${v} units`, 'Units Sold']} labelFormatter={l => salesData.find(d => d.short === l)?.name || l} />
+              <Bar dataKey="unitsSold" radius={[6, 6, 0, 0]} animationDuration={900}>
+                {salesData.map((d, i) => <Cell key={d.id} fill={pal.stock[i % pal.stock.length]} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        ) : (
+          <div className="flex items-center justify-center text-sm" style={{ height: 230, color: 'var(--text-muted)' }}>
+            {hasSuccessfulLineItems ? 'No matching product sales' : 'No sales yet'}
+          </div>
+        )}
       </div>
 
       <div key={orgName + '-row1'} className="grid grid-cols-3 gap-4 mb-4 page-enter">
