@@ -17,13 +17,24 @@ async function recalcCustomerStatsForRef(sb, customerId, customerName, actor) {
   }
   if (!cust) return
 
-  const [{ data: byId }, { data: byName }] = await Promise.all([
+  let byNameQuery = sb.from('transactions')
+    .select('id, amount, tx_date')
+    .is('customer_id', null)
+    .ilike('customer_name', cust.name)
+    .eq('status', 'Success')
+  const orgIds = Array.isArray(cust.org_ids) && cust.org_ids.length
+    ? cust.org_ids
+    : (cust.org_id ? [cust.org_id] : [])
+  if (orgIds.length) byNameQuery = byNameQuery.in('org_id', orgIds)
+  const [byIdResult, byNameResult] = await Promise.all([
     sb.from('transactions').select('id, amount, tx_date').eq('customer_id', cust.id).eq('status', 'Success'),
-    sb.from('transactions').select('id, amount, tx_date').ilike('customer_name', cust.name).eq('status', 'Success'),
+    byNameQuery,
   ])
+  if (byIdResult.error) throw byIdResult.error
+  if (byNameResult.error) throw byNameResult.error
 
   const unique = new Map()
-  for (const r of [...(byId || []), ...(byName || [])]) {
+  for (const r of [...(byIdResult.data || []), ...(byNameResult.data || [])]) {
     if (r?.id) unique.set(r.id, r)
   }
   const rows = [...unique.values()]
@@ -32,17 +43,47 @@ async function recalcCustomerStatsForRef(sb, customerId, customerName, actor) {
   const dates = rows.map(r => r.tx_date).filter(Boolean).sort()
   const last_order = dates.length ? dates[dates.length - 1] : (cust.last_order || 'Today')
 
-  await sb
+  const { data, error } = await sb
     .from('customers')
     .update({ orders, total, last_order, updated_by: actor })
     .eq('id', cust.id)
+    .select()
+    .single()
+  if (error) throw error
 
   broadcastChange('customers', 'UPDATE', {
-    recordId: cust.id,
-    orgId: cust.org_id,
-    orgIds: cust.org_ids,
+    recordId: data.id,
+    orgId: data.org_id,
+    orgIds: data.org_ids,
     updatedBy: actor,
   })
+  return data
+}
+
+async function findCustomerForSale(sb, orgId, name) {
+  const normalizedName = name.trim().toLowerCase()
+  const { data, error } = await sb
+    .from('customers')
+    .select('*')
+    .ilike('name', name.trim())
+    .limit(100)
+  if (error) throw error
+
+  const matches = (data || []).filter(customer =>
+    String(customer.name || '').trim().toLowerCase() === normalizedName
+  )
+  const orgMatches = matches.filter(customer =>
+    String(customer.org_id || '') === String(orgId) ||
+    (Array.isArray(customer.org_ids) && customer.org_ids.map(String).includes(String(orgId)))
+  )
+
+  if (orgMatches.length === 1) return orgMatches[0]
+  if (orgMatches.length > 1 || matches.length > 1) {
+    const err = new Error(`More than one customer is named "${name.trim()}". Use a unique customer name before recording this sale.`)
+    err.status = 409
+    throw err
+  }
+  return matches[0] || null
 }
 
 export async function listTransactions(req, res, next) {
@@ -94,13 +135,9 @@ export async function createTransaction(req, res, next) {
       throw invErr || new Error('Failed to generate unique invoice number.')
     }
 
-    const { data: custMatch } = await sb
-      .from('customers')
-      .select('*')
-      .ilike('name', body.customer.trim())
-      .maybeSingle()
+    const custMatch = await findCustomerForSale(sb, org.id, body.customer)
 
-    const { data: txRow, error: txErr } = await sb
+    let { data: txRow, error: txErr } = await sb
       .from('transactions')
       .insert({
         invoice_no: invoiceNo,
@@ -138,23 +175,60 @@ export async function createTransaction(req, res, next) {
     const { data: insertedItems, error: liErr } = await sb.from('transaction_items').insert(itemInserts).select()
     if (liErr) throw liErr
 
-    if (txRow.status === 'Success' && custMatch) {
-      const nextOrgs = [...new Set([...(custMatch.orgs || []), org.name])]
-      const nextOrgIds = [...new Set([...(custMatch.org_ids || []), org.id])]
-      await sb
+    let customer = custMatch
+    if (!customer) {
+      const { data, error } = await sb
         .from('customers')
-        .update({
-          orders: Number(custMatch.orders || 0) + 1,
-          total: Math.round((Number(custMatch.total || 0) + amount) * 100) / 100,
-          last_order: txRow.tx_date,
-          org_id: custMatch.org_id || org.id,
-          org_ids: nextOrgIds,
-          orgs: nextOrgs,
+        .insert({
+          name: body.customer.trim(),
+          email: '',
+          phone: '',
+          org_id: org.id,
+          org_ids: [org.id],
+          orgs: [org.name],
+          orders: 0,
+          total: 0,
+          last_order: '',
           updated_by: actor,
         })
-        .eq('id', custMatch.id)
-      broadcastChange('customers', 'UPDATE', { recordId: custMatch.id, orgId: org.id, orgIds: nextOrgIds, updatedBy: actor })
+        .select()
+        .single()
+      if (error) throw error
+      customer = data
+    } else {
+      const nextOrgs = [...new Set([...(customer.orgs || []), org.name])]
+      const nextOrgIds = [...new Set([...(customer.org_ids || []).map(String), String(org.id)])]
+      if (nextOrgs.length !== (customer.orgs || []).length || nextOrgIds.length !== (customer.org_ids || []).length) {
+        const { data, error } = await sb
+          .from('customers')
+          .update({
+            org_id: customer.org_id || org.id,
+            org_ids: nextOrgIds,
+            orgs: nextOrgs,
+            updated_by: actor,
+          })
+          .eq('id', customer.id)
+          .select()
+          .single()
+        if (error) throw error
+        customer = data
+      }
     }
+
+    if (txRow.customer_id !== customer.id) {
+      const { data, error } = await sb
+        .from('transactions')
+        .update({ customer_id: customer.id })
+        .eq('id', txRow.id)
+        .select()
+        .single()
+      if (error) throw error
+      txRow = data
+    }
+    if ((txRow.status || 'Success') === 'Success') {
+      customer = await recalcCustomerStatsForRef(sb, customer.id, customer.name, actor) || customer
+    }
+    await pushChangeToOrgDb({ tableName: 'customers', action: custMatch ? 'UPDATE' : 'INSERT', row: customer })
 
     await logActivity(null, actor, 'New Sale', `${txRow.invoice_no} · ${txRow.customer_name} (${org.name})`, '#22c55e')
     broadcastChange('transactions', 'INSERT', { recordId: txRow.id, orgId: org.id, updatedBy: actor })

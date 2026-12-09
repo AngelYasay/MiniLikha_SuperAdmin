@@ -92,6 +92,8 @@ export function reloadSupabaseClient() {
   STORAGE_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || 'minilikha-media'
   supabase = buildSupabaseClient()
   orgClients = buildOrgSupabaseClients()
+  mirrorCache.clear()
+  orgStorageBucketCache.clear()
   return supabase
 }
 
@@ -194,6 +196,16 @@ export async function uploadDataUrlIfNeeded(value, folder) {
 }
 
 const mirrorCache = new Map()
+const orgStorageBucketCache = new Map()
+
+async function getOrgStorageBuckets(cfg) {
+  if (orgStorageBucketCache.has(cfg.dbKey)) return orgStorageBucketCache.get(cfg.dbKey)
+  const { data, error } = await cfg.client.storage.listBuckets()
+  if (error) throw error
+  const names = (data || []).map(bucket => bucket.name).filter(Boolean)
+  orgStorageBucketCache.set(cfg.dbKey, names)
+  return names
+}
 
 export async function mirrorOrgImageToStorage(rawUrl, folder = 'products', dbKey = '') {
   const val = String(rawUrl || '').trim()
@@ -201,6 +213,7 @@ export async function mirrorOrgImageToStorage(rawUrl, folder = 'products', dbKey
   const client = getSupabase()
   if (!client) return val
 
+  const orgCfg = getAllOrgConfigs().find(c => c.dbKey === dbKey)
   const centralOrigin = normalizeOrigin(process.env.SUPABASE_URL)
   if (centralOrigin && val.startsWith(`${centralOrigin}/storage/v1/object/public/${STORAGE_BUCKET}/`)) {
     return val
@@ -220,7 +233,10 @@ export async function mirrorOrgImageToStorage(rawUrl, folder = 'products', dbKey
       contentType: mimeType,
       upsert: true,
     })
-    if (upErr) return ''
+    if (upErr) {
+      console.warn(`[image sync ${dbKey || 'unknown'}] Central storage upload failed: ${upErr.message}`)
+      return ''
+    }
     const { data } = client.storage.from(STORAGE_BUCKET).getPublicUrl(objectPath)
     const publicUrl = data?.publicUrl || ''
     if (publicUrl) mirrorCache.set(dataCacheKey, publicUrl)
@@ -228,26 +244,31 @@ export async function mirrorOrgImageToStorage(rawUrl, folder = 'products', dbKey
   }
 
   let targetUrl = val
+  let relativeObjectPath = ''
+  if (/^\/?storage\/v1\/object\//i.test(val) && orgCfg?.url) {
+    targetUrl = `${orgCfg.url}/${val.replace(/^\/+/, '')}`
+  }
   if (!/^https?:\/\//i.test(targetUrl)) {
-    const cfg = getAllOrgConfigs().find(c => c.dbKey === dbKey)
-    if (cfg?.assetBaseUrl) {
-      targetUrl = `${cfg.assetBaseUrl}/${targetUrl.replace(/^\//, '')}`
+    if (orgCfg?.assetBaseUrl) {
+      targetUrl = `${orgCfg.assetBaseUrl}/${targetUrl.replace(/^\//, '')}`
+    } else if (orgCfg?.client) {
+      relativeObjectPath = targetUrl.replace(/^\/+/, '')
     } else {
+      console.warn(`[image sync ${dbKey || 'unknown'}] Cannot resolve relative ${folder} image without an organization storage client or asset base URL.`)
       return val
     }
   }
 
-  const cacheKey = `${folder}::${targetUrl}`
+  const cacheKey = `${folder}::${dbKey || 'sync'}::${targetUrl}`
   if (mirrorCache.has(cacheKey)) return mirrorCache.get(cacheKey)
 
   try {
     let buffer = null
     let contentType = ''
 
-    // Support both public URLs and private Supabase Storage buckets on source org projects
-    const orgCfg = getAllOrgConfigs().find(c => c.url && targetUrl.startsWith(c.url))
     const storageMatch = targetUrl.match(/\/storage\/v1\/object\/(?:public|authenticated|sign)\/([^/]+)\/([^?]+)/i)
-    if (orgCfg?.client && storageMatch) {
+    const targetOrigin = /^https?:\/\//i.test(targetUrl) ? normalizeOrigin(targetUrl) : ''
+    if (orgCfg?.client && storageMatch && targetOrigin === orgCfg.url) {
       const bucket = storageMatch[1]
       const objPath = decodeURIComponent(storageMatch[2])
       const { data: blob, error } = await orgCfg.client.storage.from(bucket).download(objPath)
@@ -257,15 +278,48 @@ export async function mirrorOrgImageToStorage(rawUrl, folder = 'products', dbKey
       }
     }
 
+    if (!buffer && orgCfg?.client && relativeObjectPath) {
+      const bucketNames = await getOrgStorageBuckets(orgCfg)
+      const preferredBuckets = ['product-images', 'minilikha-media', 'products', 'images']
+      const buckets = [
+        ...preferredBuckets.filter(name => bucketNames.includes(name)),
+        ...bucketNames.filter(name => !preferredBuckets.includes(name)),
+      ]
+      const objectPath = relativeObjectPath.replace(/^\/+/, '')
+      for (const bucket of buckets) {
+        const bucketPrefix = `${bucket}/`
+        const path = objectPath.startsWith(bucketPrefix) ? objectPath.slice(bucketPrefix.length) : objectPath
+        const { data: blob, error } = await orgCfg.client.storage.from(bucket).download(path)
+        if (!error && blob) {
+          contentType = blob.type || ''
+          buffer = Buffer.from(await blob.arrayBuffer())
+          break
+        }
+      }
+    }
+
     if (!buffer) {
+      if (!/^https?:\/\//i.test(targetUrl)) {
+        console.warn(`[image sync ${dbKey || 'unknown'}] Could not find ${folder} image in organization storage.`)
+        return val
+      }
       const resp = await fetch(targetUrl, { signal: AbortSignal.timeout(10000) })
-      if (!resp.ok) return val
+      if (!resp.ok) {
+        console.warn(`[image sync ${dbKey || 'unknown'}] Source image request failed with HTTP ${resp.status}.`)
+        return val
+      }
       contentType = resp.headers.get('content-type') || ''
-      if (!contentType.startsWith('image/')) return val
+      if (contentType && !contentType.startsWith('image/')) {
+        console.warn(`[image sync ${dbKey || 'unknown'}] Source returned a non-image response for a ${folder} image.`)
+        return val
+      }
       buffer = Buffer.from(await resp.arrayBuffer())
     }
 
-    if (!buffer || buffer.length === 0 || buffer.length > 5 * 1024 * 1024) return val
+    if (!buffer || buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+      console.warn(`[image sync ${dbKey || 'unknown'}] Source ${folder} image was empty or larger than 5 MB.`)
+      return val
+    }
     if (!contentType || !contentType.startsWith('image/')) contentType = 'image/png'
 
     const hash = createHash('sha256').update(targetUrl).digest('hex').slice(0, 16)
@@ -277,13 +331,17 @@ export async function mirrorOrgImageToStorage(rawUrl, folder = 'products', dbKey
       contentType,
       upsert: true,
     })
-    if (upErr) return val
+    if (upErr) {
+      console.warn(`[image sync ${dbKey || 'unknown'}] Central storage upload failed: ${upErr.message}`)
+      return val
+    }
 
     const { data } = client.storage.from(STORAGE_BUCKET).getPublicUrl(objectPath)
     const publicUrl = data?.publicUrl || val
     mirrorCache.set(cacheKey, publicUrl)
     return publicUrl
-  } catch {
+  } catch (err) {
+    console.warn(`[image sync ${dbKey || 'unknown'}] Could not mirror ${folder} image: ${err.message}`)
     return val
   }
 }

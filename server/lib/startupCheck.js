@@ -807,12 +807,19 @@ export async function runStartupCheck() {
   try {
     const { data: buckets, error: listErr } = await sb.storage.listBuckets()
     if (listErr) throw listErr
-    if (!(buckets || []).some(b => b.name === STORAGE_BUCKET)) {
+    const bucket = (buckets || []).find(b => b.name === STORAGE_BUCKET)
+    if (!bucket) {
       const { error: createErr } = await sb.storage.createBucket(STORAGE_BUCKET, {
         public: true,
         fileSizeLimit: 5 * 1024 * 1024,
       })
       if (createErr) throw createErr
+    } else if (!bucket.public) {
+      const { error: updateErr } = await sb.storage.updateBucket(STORAGE_BUCKET, {
+        public: true,
+        fileSizeLimit: 5 * 1024 * 1024,
+      })
+      if (updateErr) throw updateErr
     }
     results.push({ item: `storage:${STORAGE_BUCKET}`, ok: true })
   } catch (err) {

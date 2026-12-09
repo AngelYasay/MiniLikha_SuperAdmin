@@ -113,6 +113,7 @@ async function run() {
       try {
         // Upload tiny test image to org storage bucket if available
         let orgImgUrl = ''
+        let orgImagePath = ''
         if (cfg.client) {
           const { data: buckets } = await cfg.client.storage.listBuckets()
           const targetBucket = (buckets || []).find(b => b.name === 'product-images' || b.name === 'minilikha-media') || buckets?.[0]
@@ -121,6 +122,7 @@ async function run() {
             const { error: upErr } = await cfg.client.storage.from(targetBucket.name).upload(pathKey, TINY_PNG, { contentType: 'image/png', upsert: true })
             if (!upErr) {
               orgImgUrl = cfg.client.storage.from(targetBucket.name).getPublicUrl(pathKey).data.publicUrl
+              orgImagePath = pathKey
             }
           }
         }
@@ -134,14 +136,14 @@ async function run() {
           const { rows } = await orgClient.query(
             `INSERT INTO public.products (sku, org_name, name, category, description, price, retail, cost, stock, reorder_level, min_stock, status, image)
              VALUES ($1, 'Bead Charms', $2, 'Charms', 'Org test', 120, 120, 40, 8, 5, 5, 'In Stock', $3) RETURNING id`,
-            [sku, `Bead Live ${stamp}`, orgImgUrl]
+            [sku, `Bead Live ${stamp}`, orgImagePath || orgImgUrl]
           )
           orgProdId = rows[0].id
         } else if (cfg.dbKey === 'crochet') {
           const { rows } = await orgClient.query(
             `INSERT INTO public.products (sku, org_name, name, category, description, retail, cost, stock, min_stock, status, image)
              VALUES ($1, 'Crochet Products', $2, 'General', 'Org test', 320, 100, 14, 5, 'In Stock', $3) RETURNING id`,
-            [sku, `Crochet Live ${stamp}`, orgImgUrl]
+            [sku, `Crochet Live ${stamp}`, orgImagePath || orgImgUrl]
           )
           orgProdId = rows[0].id
         } else if (cfg.dbKey === 'clay') {
@@ -149,7 +151,7 @@ async function run() {
           const { rows } = await orgClient.query(
             `INSERT INTO public.products (category_id, product_name, description, price, sku, stock_quantity, low_stock_threshold, is_available, image_url)
              VALUES ($1, $2, 'Org test', 550, $3, 9, 3, true, $4) RETURNING product_id`,
-            [catRow[0]?.category_id || null, `Clay Live ${stamp}`, sku, orgImgUrl]
+            [catRow[0]?.category_id || null, `Clay Live ${stamp}`, sku, orgImagePath || orgImgUrl]
           )
           orgProdId = rows[0].product_id
         }
