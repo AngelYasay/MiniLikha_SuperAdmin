@@ -218,6 +218,7 @@ main.app-main {
 
 .kpi-icon { width: 44px; height: 44px; border-radius: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   background: linear-gradient(140deg, var(--primary-light), color-mix(in srgb, var(--primary-soft) 55%, white)); color: var(--primary); }
+.kpi-card.compact .kpi-icon { width: 40px; height: 40px; border-radius: 12px; }
 .kpi-card.featured { background: linear-gradient(140deg, var(--primary), var(--primary-dark)); border-color: transparent; color: #fff; }
 .kpi-card.featured .kpi-icon { background: rgba(255,255,255,0.22); color: #fff; }
 

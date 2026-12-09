@@ -4,15 +4,8 @@ import {
   RadialBarChart,
   RadialBar,
   PolarAngleAxis,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Cell,
 } from 'recharts'
-import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, pesoAxis, netSales, parseLocalDate, productImage } from '../utils.jsx'
+import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, netSales, parseLocalDate, productImage } from '../utils.jsx'
 import ReportPreview, { buildReport } from '../ReportPreview.jsx'
 import { ORG_HEX } from './OrgSection.jsx'
 import { PageHeader, CardHead, Icon, KpiCard, Segmented } from '../ui.jsx'
@@ -190,19 +183,6 @@ function PeriodPicker({ value, activeLabel, hasTimeFilter, onChange, onResetPeri
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-function ChartTooltip({ active, payload }) {
-  if (!active || !payload?.length) return null
-  const row = payload[0]?.payload
-  if (!row) return null
-  return (
-    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 12px', boxShadow: '0 8px 24px rgba(15,23,42,0.1)', fontSize: 12 }}>
-      <div style={{ fontWeight: 700, marginBottom: 4 }}>{row.label}</div>
-      <div>Net Sales: <strong>{peso(row.net_sales)}</strong></div>
-      <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{row.orders} orders · {row.units} units</div>
     </div>
   )
 }
@@ -410,6 +390,7 @@ export default function Reports({ orgs, transactions, products, inventory, custo
               label="Net Sales"
               value={peso(summary.net_sales)}
               featured
+              compact
               trend={`Gross ${peso(summary.grossSales)}`}
               note="After org tax"
             />
@@ -417,6 +398,7 @@ export default function Reports({ orgs, transactions, products, inventory, custo
               icon="orders"
               label="Orders"
               value={summary.orders.toLocaleString('en-PH')}
+              compact
               trend={label}
               note="Total transactions"
             />
@@ -424,6 +406,7 @@ export default function Reports({ orgs, transactions, products, inventory, custo
               icon="box"
               label="Units Sold"
               value={summary.units.toLocaleString('en-PH')}
+              compact
               trend={`${chartSeries.length} periods`}
               note="Total quantity"
             />
@@ -431,63 +414,10 @@ export default function Reports({ orgs, transactions, products, inventory, custo
               icon="trend"
               label="Avg Order Value"
               value={peso(summary.avg_order)}
+              compact
               trend="Net Sales"
               note="Per successful order"
             />
-          </div>
-
-          <div className="card mb-4">
-            <CardHead
-              title="Sales Overview"
-              sub={`Net Sales by ${useDailyBuckets ? 'Day' : 'Month'} · ${label}`}
-            >
-              <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                Grand Total: <strong style={{ color: 'var(--text)' }}>{peso(summary.net_sales)}</strong>
-              </span>
-            </CardHead>
-
-            {chartSeries.length === 0 ? (
-              <div className="text-center text-sm py-7" style={{ color: 'var(--text-muted)' }}>
-                No sales data for this period selection.
-              </div>
-            ) : (
-              <div style={{ width: '100%', height: 240, minWidth: 0 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={chartSeries}
-                    margin={{ top: 10, right: 14, left: 6, bottom: 4 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                    <XAxis
-                      dataKey="label"
-                      tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tickFormatter={v => pesoAxis(v)}
-                      tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
-                      axisLine={false}
-                      tickLine={false}
-                      width={64}
-                    />
-                    <Tooltip
-                      cursor={{ fill: 'var(--tint)' }}
-                      content={<ChartTooltip />}
-                    />
-                    <Bar dataKey="net_sales" radius={[8, 8, 0, 0]}>
-                      {chartSeries.map((entry, idx) => (
-                        <Cell
-                          key={entry.key || idx}
-                          fill="var(--primary)"
-                          fillOpacity={0.85}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
           </div>
 
           <div className="card mb-4" style={{ overflow: 'visible' }}>
