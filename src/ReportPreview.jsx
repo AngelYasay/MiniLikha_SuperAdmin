@@ -80,7 +80,7 @@ export default function ReportPreview({ report, orgs = [], onClose, toast }) {
   }
 
   return (
-    <div className="report-full-page">
+    <div className="report-inline-preview mb-4" id="report-preview" role="region" aria-label={`${title} report preview`}>
       <div className="card mb-4">
         <div className="flex flex-wrap justify-between items-center gap-3">
           <div>
@@ -88,7 +88,7 @@ export default function ReportPreview({ report, orgs = [], onClose, toast }) {
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>{rows.length} rows · {title}</div>
           </div>
           <div className="flex flex-wrap gap-2 items-center">
-            <button className="btn-ghost" style={{ padding: '6px 14px', fontSize: 13 }} onClick={onClose}>Back to Reports</button>
+            <button className="btn-ghost" style={{ padding: '6px 14px', fontSize: 13 }} onClick={onClose}>Close Preview</button>
             <button className="btn-ghost" style={{ padding: '6px 14px', fontSize: 13 }} onClick={printPdf}>Print / Save PDF</button>
             <button className="btn-primary" style={{ padding: '6px 14px', fontSize: 13 }} onClick={download}>↓ Download CSV</button>
           </div>

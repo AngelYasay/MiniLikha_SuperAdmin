@@ -43,10 +43,10 @@ export function PageHeader({ eyebrow, title, sub, children }) {
   )
 }
 
-export function KpiCard({ icon, label, value, trend, up = true, note = 'vs last month', featured = false }) {
+export function KpiCard({ icon, label, value, trend, up = true, note = 'vs last month', featured = false, compact = false }) {
   const tone = featured ? '#fff' : up ? '#16a34a' : '#dc2626'
   return (
-    <div className={`stat-card kpi-card ${featured ? 'featured' : ''}`} style={{ padding: 18 }}>
+    <div className={`stat-card kpi-card ${featured ? 'featured' : ''} ${compact ? 'compact' : ''}`} style={{ padding: compact ? '12px 14px' : 18 }}>
       <div className="flex items-start gap-3">
         <div className="kpi-icon"><Icon name={icon} size={20} /></div>
         <div className="min-w-0 flex-1">
