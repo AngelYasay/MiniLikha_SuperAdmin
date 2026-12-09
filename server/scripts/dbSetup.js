@@ -2,7 +2,8 @@ import dotenv from 'dotenv'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runMigrationsAndSeed, runStartupCheck } from '../lib/startupCheck.js'
-import { syncAllOrganizations } from '../lib/orgSync.js'
+import { closeOrgPools, syncAllOrganizations } from '../lib/orgSync.js'
+import { closeInternalPool } from '../lib/internalDb.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '../..')
@@ -16,10 +17,15 @@ async function run() {
     console.error('[FAIL] Missing SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, or SUPABASE_DB_URL in .env')
     process.exit(1)
   }
-  await runMigrationsAndSeed()
-  const ok = await runStartupCheck()
-  if (!ok) process.exit(1)
-  await syncAllOrganizations({ triggerType: 'startup' })
+  try {
+    await runMigrationsAndSeed()
+    const ok = await runStartupCheck()
+    if (!ok) process.exit(1)
+    await syncAllOrganizations({ triggerType: 'startup' })
+  } finally {
+    await closeOrgPools()
+    await closeInternalPool()
+  }
 }
 
 run().catch(err => {

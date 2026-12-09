@@ -95,8 +95,3 @@ export const uploadsApi = {
     return apiFetch('/uploads', { method: 'POST', body: formData })
   },
 }
-
-export const syncApi = {
-  syncNow: (dbKey = null) => apiFetch('/sync', { method: 'POST', body: dbKey ? { dbKey } : {} }),
-  logs: () => apiFetch('/sync/logs'),
-}

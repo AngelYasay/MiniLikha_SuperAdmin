@@ -1,5 +1,5 @@
 import { AreaChart, Area, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
-import { peso, pesoAxis, StatusBadge, ProductThumb, productImage, netSales, parseLocalDate } from '../utils.jsx'
+import { peso, pesoAxis, StatusBadge, ProductThumb, FeaturedProductImage, productImage, netSales, parseLocalDate } from '../utils.jsx'
 import { formatDate, useAppSettings } from '../settings.js'
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -173,7 +173,7 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
           </div>
           {featured ? <>
             <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', aspectRatio: '16 / 10', background: '#FFF0F4' }}>
-              {featured.image && <img src={featured.image.replace('w=160&h=160', 'w=600&h=380')} alt={featured.name} onError={e => { e.currentTarget.style.display = 'none' }} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+              <FeaturedProductImage src={featured.image ? featured.image.replace('w=160&h=160', 'w=600&h=380') : ''} name={featured.name} color={pal.trend} />
               <span style={{ position: 'absolute', top: 10, left: 10, background: '#fff', borderRadius: 99, padding: '3px 10px', fontSize: 11, fontWeight: 700, color: pal.trend }}>★ Featured</span>
             </div>
             <div className="mt-3 font-semibold text-sm">{featured.name}</div>

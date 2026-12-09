@@ -53,6 +53,9 @@ export async function apiFetch(path, options = {}) {
         : JSON.stringify(options.body),
     })
   } catch (networkErr) {
+    if (options.signal?.aborted) {
+      throw networkErr
+    }
     if (networkErr?.name === 'AbortError') {
       throw new Error('Request timed out. Please try again.')
     }

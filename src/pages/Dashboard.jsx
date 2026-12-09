@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { LineChart, Line, Legend, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
-import { OrgBadge, StatusBadge, ProductThumb, productImage, peso, pesoAxis, netSales, parseLocalDate } from '../utils.jsx'
+import { OrgBadge, StatusBadge, ProductThumb, FeaturedProductImage, productImage, peso, pesoAxis, netSales, parseLocalDate } from '../utils.jsx'
 import { ORG_HEX } from './OrgSection.jsx'
 import { PageHeader, KpiCard, Segmented, CardHead, Icon } from '../ui.jsx'
 import { formatDate, useAppSettings } from '../settings.js'
@@ -162,7 +162,7 @@ export default function Dashboard({ setPage, orgs: allOrgs, products: allProduct
           <CardHead title="Product of the Day" sub={formatDate(new Date(), settings)} />
           {featured ? <>
             <div style={{ position: 'relative', borderRadius: 14, overflow: 'hidden', aspectRatio: '16 / 9', background: 'var(--tint)' }}>
-              {featured.image && <img src={featured.image.replace('w=160&h=160', 'w=600&h=340')} alt={featured.name} onError={e => { e.currentTarget.style.display = 'none' }} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+              <FeaturedProductImage src={featured.image ? featured.image.replace('w=160&h=160', 'w=600&h=340') : ''} name={featured.name} />
               <span style={{ position: 'absolute', top: 10, left: 10, background: '#fff', borderRadius: 99, padding: '3px 10px', fontSize: 11, fontWeight: 700, color: 'var(--primary)' }}>★ Featured</span>
             </div>
             <div className="mt-3 font-semibold text-sm">{featured.name}</div>

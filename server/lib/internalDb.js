@@ -24,6 +24,10 @@ function getInternalPool() {
   return internalPool
 }
 
+export async function queryCentral(text, params = []) {
+  return getInternalPool().query(text, params)
+}
+
 export async function closeInternalPool() {
   if (!internalPool) return
   const pool = internalPool

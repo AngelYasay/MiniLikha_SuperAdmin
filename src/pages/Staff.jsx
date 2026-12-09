@@ -38,7 +38,7 @@ function Field({ label, children }) {
   return <div><label className="block text-xs mb-1 font-medium">{label}</label>{children}</div>
 }
 
-export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onAssignStaffRole, onToggleStaffStatus, onSyncNow, orgs, toast, adminAvatar = '', adminEmail = '', focus, clearFocus }) {
+export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onAssignStaffRole, onToggleStaffStatus, orgs, toast, adminAvatar = '', adminEmail = '', focus, clearFocus }) {
   const settings = useAppSettings()
   const [brokenPhotos, setBrokenPhotos] = useState({})
   // The signed-in Super Admin's Settings photo is shown on their staff record unless they have a custom photo
@@ -200,7 +200,7 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search staff by name, email, position, or organization" style={{ paddingLeft: 38, borderRadius: 12, height: 40 }} aria-label="Search staff" />
         </div>
         <button className="btn-primary flex items-center gap-1.5" style={{ height: 40, borderRadius: 12 }} onClick={openAdd}><Icon name="plus" size={16} /> New Staff</button>
-        <button className="btn-ghost flex items-center justify-center" style={{ width: 40, height: 40, padding: 0, borderRadius: 12, color: 'var(--primary)' }} title="Sync now & reset view" aria-label="Sync now & reset view" onClick={() => { setQuery(''); setGroup('all'); onSyncNow?.() }}><Icon name="refresh" size={17} /></button>
+        <button className="btn-ghost flex items-center justify-center" style={{ width: 40, height: 40, padding: 0, borderRadius: 12, color: 'var(--primary)' }} title="Reset filters" aria-label="Reset filters" onClick={() => { setQuery(''); setGroup('all') }}><Icon name="refresh" size={17} /></button>
       </div>
 
       {view === 'card' ? (

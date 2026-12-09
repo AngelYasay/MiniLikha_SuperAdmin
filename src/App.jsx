@@ -25,7 +25,6 @@ import {
   productsApi,
   settingsApi,
   staffApi,
-  syncApi,
   transactionsApi,
 } from './api/resources.js'
 
@@ -157,7 +156,11 @@ export default function App() {
       }
       if (settingsRes.settings) {
         setAppSettings(setSettingsState(settingsRes.settings))
-        if (applyLanding && settingsRes.settings.landing && LANDING_MAP[settingsRes.settings.landing]) {
+        if (
+          applyLanding &&
+          settingsRes.settings.landing &&
+          LANDING_MAP[settingsRes.settings.landing]
+        ) {
           setPage(LANDING_MAP[settingsRes.settings.landing])
         }
       }
@@ -253,7 +256,9 @@ export default function App() {
       }
       try {
         const tasks = []
-        if (tables.has('organizations')) tasks.push(orgsApi.list().then(r => setOrgs(r.organizations || [])))
+        if (tables.has('organizations') || tables.has('products') || tables.has('transactions')) {
+          tasks.push(orgsApi.list().then(r => setOrgs(r.organizations || [])))
+        }
         if (tables.has('products')) tasks.push(productsApi.list().then(r => setProducts(r.products || [])))
         if (tables.has('product_categories')) tasks.push(categoriesApi.list().then(r => setCategories(r.categories || {})))
         if (tables.has('inventory_items') || tables.has('products')) tasks.push(inventoryApi.list().then(r => setInventory(r.items || [])))
@@ -280,54 +285,74 @@ export default function App() {
       } catch {}
     }
 
-    const es = new EventSource(`${API_BASE}/events?token=${encodeURIComponent(token)}`)
-    es.onerror = () => {
-      hadDisconnectRef.current = true
-    }
-    es.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data)
-        if (msg?.type === 'connected') {
-          const prevBootId = bootIdRef.current
-          if (msg.bootId) bootIdRef.current = msg.bootId
-          if ((prevBootId && msg.bootId && prevBootId !== msg.bootId) || hadDisconnectRef.current) {
-            hadDisconnectRef.current = false
-            loadAllDataRef.current(false, { silent: true })
-          }
-          return
-        }
-        if (!msg?.table) return
-        if (msg.eventType === 'DELETE') {
-          if (msg.table === 'notifications') {
-            if (msg.recordId === 'all') setNotifications([])
-            else if (msg.recordId) setNotifications(curr => curr.filter(n => String(n.id) !== String(msg.recordId)))
-          } else if (msg.table === 'activity_logs') {
-            if (msg.recordId === 'all') setActivityLogs([])
-            else if (msg.recordId) setActivityLogs(curr => curr.filter(l => String(l.id) !== String(msg.recordId)))
-          }
-        }
-        pendingTablesRef.current.add(msg.table)
+    let es = null
+    let reconnectTimer = null
+    let retryDelay = 2000
+    let closed = false
 
-        // Show conflict / remote-update toast ("Updated by <name>") when edited by another user/org
-        if (msg.eventType === 'UPDATE' && msg.updatedBy) {
-          const meName = [accountRef.current?.firstName, accountRef.current?.lastName].filter(Boolean).join(' ').toLowerCase()
-          const meEmail = String(accountRef.current?.email || '').toLowerCase()
-          const actorLower = String(msg.updatedBy).toLowerCase()
-          const isRecentSelf = recentLocalWriteRef.current.key === `${msg.table}:${msg.recordId || ''}` && (Date.now() - recentLocalWriteRef.current.ts) < 2500
-          const isSameUser = (meName && actorLower === meName) || (meEmail && actorLower === meEmail)
-          if (!isRecentSelf && !isSameUser && msg.updatedBy !== 'system') {
-            pendingNoticeRef.current = { updatedBy: msg.updatedBy }
-          }
+    const connect = () => {
+      if (closed) return
+      es = new EventSource(`${API_BASE}/events?token=${encodeURIComponent(token)}`)
+      es.onerror = () => {
+        hadDisconnectRef.current = true
+        if (es && es.readyState === EventSource.CLOSED && !closed) {
+          es.close()
+          clearTimeout(reconnectTimer)
+          const wait = retryDelay
+          retryDelay = Math.min(Math.round(retryDelay * 1.5), 10000)
+          reconnectTimer = setTimeout(connect, wait)
         }
+      }
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data)
+          if (msg?.type === 'connected') {
+            retryDelay = 2000
+            const prevBootId = bootIdRef.current
+            if (msg.bootId) bootIdRef.current = msg.bootId
+            if ((prevBootId && msg.bootId && prevBootId !== msg.bootId) || hadDisconnectRef.current) {
+              hadDisconnectRef.current = false
+              loadAllDataRef.current(false, { silent: true })
+            }
+            return
+          }
+          if (!msg?.table) return
+          if (msg.eventType === 'DELETE') {
+            if (msg.table === 'notifications') {
+              if (msg.recordId === 'all') setNotifications([])
+              else if (msg.recordId) setNotifications(curr => curr.filter(n => String(n.id) !== String(msg.recordId)))
+            } else if (msg.table === 'activity_logs') {
+              if (msg.recordId === 'all') setActivityLogs([])
+              else if (msg.recordId) setActivityLogs(curr => curr.filter(l => String(l.id) !== String(msg.recordId)))
+            }
+          }
+          pendingTablesRef.current.add(msg.table)
 
-        clearTimeout(syncTimerRef.current)
-        syncTimerRef.current = setTimeout(flushSync, 150)
-      } catch {}
+          // Show conflict / remote-update toast ("Updated by <name>") when edited by another user/org
+          if (msg.eventType === 'UPDATE' && msg.updatedBy) {
+            const meName = [accountRef.current?.firstName, accountRef.current?.lastName].filter(Boolean).join(' ').toLowerCase()
+            const meEmail = String(accountRef.current?.email || '').toLowerCase()
+            const actorLower = String(msg.updatedBy).toLowerCase()
+            const isRecentSelf = recentLocalWriteRef.current.key === `${msg.table}:${msg.recordId || ''}` && (Date.now() - recentLocalWriteRef.current.ts) < 2500
+            const isSameUser = (meName && actorLower === meName) || (meEmail && actorLower === meEmail)
+            if (!isRecentSelf && !isSameUser && msg.updatedBy !== 'system') {
+              pendingNoticeRef.current = { updatedBy: msg.updatedBy }
+            }
+          }
+
+          clearTimeout(syncTimerRef.current)
+          syncTimerRef.current = setTimeout(flushSync, 150)
+        } catch {}
+      }
     }
+
+    connect()
 
     return () => {
+      closed = true
+      clearTimeout(reconnectTimer)
       clearTimeout(syncTimerRef.current)
-      es.close()
+      es?.close()
     }
   }, [authed, showToast])
 
@@ -351,16 +376,6 @@ export default function App() {
       document.removeEventListener('visibilitychange', refreshOnResume)
     }
   }, [authed])
-
-  const handleSyncNow = async () => {
-    try {
-      await syncApi.syncNow()
-      await loadAllData(false, { silent: true })
-      showToast({ msg: 'Synced latest data from all organizations.', type: 'success' })
-    } catch (err) {
-      showToast({ msg: err.message || 'Sync failed.', type: 'error' })
-    }
-  }
 
   const handleLogin = async (user) => {
     setAccount(user || EMPTY_PROFILE)
@@ -840,7 +855,7 @@ export default function App() {
       case 'transactions':  return <Transactions transactions={transactions} setTransactions={setTransactions} orgs={orgs} products={products} customers={customers} toast={showToast} invoicePrefix={appSettings.invoicePrefix} onRecordSale={handleRecordSale} onUpdateTxStatus={handleUpdateTxStatus} onDeleteTx={handleDeleteTx} focus={focus} clearFocus={clearFocus} />
       case 'inventory':     return <Inventory products={products} inventory={inventory} setInventory={setInventory} materials={materials} setMaterials={setMaterials} onSaveInventory={handleSaveInventory} onRestockInventory={handleRestockInventory} onDeleteInventory={handleDeleteInventory} orgs={orgs} toast={showToast} focus={focus} clearFocus={clearFocus} />
       case 'reports':       return <Reports customers={customers} orgs={orgs} transactions={transactions} products={products} inventory={inventory} toast={showToast} />
-      case 'staff':         return <Staff staff={staff} setStaff={setStaff} onSaveStaff={handleSaveStaff} onDeleteStaff={handleDeleteStaff} onAssignStaffRole={handleAssignStaffRole} onToggleStaffStatus={handleToggleStaffStatus} onSyncNow={handleSyncNow} orgs={orgs} toast={showToast} adminAvatar={avatar} adminEmail={account.email} focus={focus} clearFocus={clearFocus} />
+      case 'staff':         return <Staff staff={staff} setStaff={setStaff} onSaveStaff={handleSaveStaff} onDeleteStaff={handleDeleteStaff} onAssignStaffRole={handleAssignStaffRole} onToggleStaffStatus={handleToggleStaffStatus} orgs={orgs} toast={showToast} adminAvatar={avatar} adminEmail={account.email} focus={focus} clearFocus={clearFocus} />
       case 'notifications': return <NotificationsPage notifications={notifications} setNotifications={setNotifications} onMarkNotificationRead={handleMarkNotificationRead} onMarkAllRead={handleMarkAllRead} onDeleteNotification={handleDeleteNotification} onDeleteAllNotifications={handleDeleteAllNotifications} setPage={setPage} openNotification={openNotification} />
       case 'settings':      return <Settings toast={showToast} orgs={orgs} avatar={avatar} setAvatar={setAvatar} account={account} setAccount={setAccount} appSettings={appSettings} onSaveBusiness={handleSaveBusiness} onSaveSystem={handleSaveSystem} activityLogs={activityLogs} onDeleteActivityLog={handleDeleteActivityLog} onDeleteAllActivityLogs={handleDeleteAllActivityLogs} />
       default:              return <Dashboard setPage={setPage} orgs={orgs} products={products} transactions={transactions} inventory={inventory} customers={customers} openOrg={openOrg} />

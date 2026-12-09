@@ -9,7 +9,9 @@ export default function Products({ products, setProducts, orgs, categories = {},
   const [showModal, setShowModal] = useState(false)
   const [editItem, setEditItem] = useState(null)
   const [confirm, setConfirm] = useState(null)
-  const [viewItem, setViewItem] = useState(null)
+  const [viewItemId, setViewItemId] = useState(null)
+  const [fetchedProduct, setFetchedProduct] = useState(null)
+  const viewItem = viewItemId ? (products.find(p => String(p.id) === String(viewItemId)) || fetchedProduct) : null
   const [orgDetails, setOrgDetails] = useState(null)
   const [loadingDetails, setLoadingDetails] = useState(false)
   const activeDetailRef = useRef(null)
@@ -88,14 +90,15 @@ export default function Products({ products, setProducts, orgs, categories = {},
   }
 
   const openDetail = async (p) => {
-    setViewItem(p)
+    setViewItemId(p.id)
+    setFetchedProduct(p)
     setOrgDetails(null)
     setLoadingDetails(true)
     activeDetailRef.current = p.id
     try {
       const res = await productsApi.getDetails(p.id)
       if (activeDetailRef.current === p.id) {
-        if (res?.product) setViewItem(res.product)
+        if (res?.product) setFetchedProduct(res.product)
         setOrgDetails(res?.orgDetails || null)
       }
     } catch {
@@ -107,7 +110,8 @@ export default function Products({ products, setProducts, orgs, categories = {},
 
   const closeDetail = () => {
     activeDetailRef.current = null
-    setViewItem(null)
+    setViewItemId(null)
+    setFetchedProduct(null)
     setOrgDetails(null)
     setLoadingDetails(false)
   }

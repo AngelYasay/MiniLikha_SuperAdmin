@@ -8,11 +8,13 @@ import { isUuid, logActivity, resolveOrg } from '../utils/helpers.js'
 async function recalcCustomerStatsForRef(sb, customerId, customerName, actor) {
   let cust = null
   if (customerId) {
-    const { data } = await sb.from('customers').select('*').eq('id', customerId).maybeSingle()
+    const { data, error } = await sb.from('customers').select('*').eq('id', customerId).maybeSingle()
+    if (error) throw error
     cust = data
   }
   if (!cust && customerName) {
-    const { data } = await sb.from('customers').select('*').ilike('name', customerName.trim()).limit(1).maybeSingle()
+    const { data, error } = await sb.from('customers').select('*').ilike('name', customerName.trim()).limit(1).maybeSingle()
+    if (error) throw error
     cust = data
   }
   if (!cust) return
@@ -21,13 +23,13 @@ async function recalcCustomerStatsForRef(sb, customerId, customerName, actor) {
     .select('id, amount, tx_date')
     .is('customer_id', null)
     .ilike('customer_name', cust.name)
-    .eq('status', 'Success')
+    .neq('status', 'Failed')
   const orgIds = Array.isArray(cust.org_ids) && cust.org_ids.length
     ? cust.org_ids
     : (cust.org_id ? [cust.org_id] : [])
   if (orgIds.length) byNameQuery = byNameQuery.in('org_id', orgIds)
   const [byIdResult, byNameResult] = await Promise.all([
-    sb.from('transactions').select('id, amount, tx_date').eq('customer_id', cust.id).eq('status', 'Success'),
+    sb.from('transactions').select('id, amount, tx_date').eq('customer_id', cust.id).neq('status', 'Failed'),
     byNameQuery,
   ])
   if (byIdResult.error) throw byIdResult.error
@@ -41,7 +43,7 @@ async function recalcCustomerStatsForRef(sb, customerId, customerName, actor) {
   const orders = rows.length
   const total = Math.round(rows.reduce((s, r) => s + Number(r.amount || 0), 0) * 100) / 100
   const dates = rows.map(r => r.tx_date).filter(Boolean).sort()
-  const last_order = dates.length ? dates[dates.length - 1] : (cust.last_order || 'Today')
+  const last_order = dates.length ? dates[dates.length - 1] : ''
 
   const { data, error } = await sb
     .from('customers')
@@ -175,6 +177,16 @@ export async function createTransaction(req, res, next) {
     const { data: insertedItems, error: liErr } = await sb.from('transaction_items').insert(itemInserts).select()
     if (liErr) throw liErr
 
+    if ((txRow.status || 'Success') === 'Success') {
+      const affectedProductIds = [...new Set((insertedItems || []).map(i => i.product_id).filter(Boolean))]
+      for (const pid of affectedProductIds) {
+        const { data: updatedProd } = await sb.from('products').select('*').eq('id', pid).maybeSingle()
+        if (updatedProd) {
+          await pushChangeToOrgDb({ tableName: 'products', action: 'UPDATE', row: updatedProd })
+        }
+      }
+    }
+
     let customer = custMatch
     if (!customer) {
       const { data, error } = await sb
@@ -225,9 +237,7 @@ export async function createTransaction(req, res, next) {
       if (error) throw error
       txRow = data
     }
-    if ((txRow.status || 'Success') === 'Success') {
-      customer = await recalcCustomerStatsForRef(sb, customer.id, customer.name, actor) || customer
-    }
+    customer = await recalcCustomerStatsForRef(sb, customer.id, customer.name, actor) || customer
     await pushChangeToOrgDb({ tableName: 'customers', action: custMatch ? 'UPDATE' : 'INSERT', row: customer })
 
     await logActivity(null, actor, 'New Sale', `${txRow.invoice_no} · ${txRow.customer_name} (${org.name})`, '#22c55e')

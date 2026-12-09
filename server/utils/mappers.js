@@ -118,6 +118,7 @@ export function mapSupplier(row) {
 }
 
 export function mapCustomer(row) {
+  const orders = Number(row.orders ?? 0)
   return {
     id: row.id,
     name: row.name,
@@ -126,9 +127,9 @@ export function mapCustomer(row) {
     orgId: row.org_id || null,
     orgIds: Array.isArray(row.org_ids) ? row.org_ids : [],
     orgs: Array.isArray(row.orgs) ? row.orgs : [],
-    orders: Number(row.orders ?? 0),
+    orders,
     total: Number(row.total ?? 0),
-    last: row.last_order || 'Today',
+    last: row.last_order === 'Today' && orders === 0 ? '' : (row.last_order || ''),
     updatedBy: row.updated_by || '',
     updatedAt: row.updated_at || '',
   }
@@ -140,6 +141,7 @@ export function mapTransaction(row, items = []) {
     id: row.invoice_no,
     orgId: row.org_id || null,
     org: row.org_name || '',
+    customerId: row.customer_id || null,
     customer: row.customer_name,
     product: row.product_summary,
     division: row.division || '',

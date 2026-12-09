@@ -7,9 +7,9 @@
     "node": "^24.0.0"
   },
   "scripts": {
-    "dev": "concurrently -n CLIENT,SERVER -c cyan,magenta \"npm run client\" \"npm run server\"",
+    "dev": "node server/scripts/cleanupDevPorts.js && concurrently --kill-others --kill-others-on-fail -n CLIENT,SERVER -c cyan,magenta \"npm run client\" \"npm run server\"",
     "client": "vite",
-    "server": "npm --prefix server run dev",
+    "server": "node --watch server/index.js",
     "start": "node server/index.js",
     "build": "npm --prefix server install --no-audit --no-fund && vite build",
     "preview": "vite preview",

@@ -31,9 +31,11 @@ const netAmount = (t, orgs) => (t.status === 'Success' ? t.amount / (1 + taxRate
 export const netSales = (txs = [], orgs) => txs.reduce((s, t) => s + netAmount(t, orgs), 0)
 
 export function OrgBadge({ name }) {
-  const cls = name.toLowerCase().includes('bead') ? 'badge-bead'
-    : name.toLowerCase().includes('crochet') ? 'badge-crochet' : 'badge-clay'
-  return <span className={`${cls} px-2 py-0.5 rounded-full text-xs font-medium`}>{name}</span>
+  const label = String(name || '')
+  const lower = label.toLowerCase()
+  const cls = lower.includes('bead') ? 'badge-bead'
+    : lower.includes('crochet') ? 'badge-crochet' : 'badge-clay'
+  return <span className={`${cls} px-2 py-0.5 rounded-full text-xs font-medium`}>{label}</span>
 }
 
 export function StatusBadge({ s }) {
@@ -166,15 +168,42 @@ export const productImage = (products = [], name, org) => {
   return byBase?.image || ''
 }
 
+// Allow only browser-loadable image URLs/data URIs so unresolvable relative org paths never trigger 404 requests.
+export function resolveDisplayImage(src) {
+  const s = String(src || '').trim()
+  if (!s) return ''
+  return /^(https?:\/\/|data:image\/|blob:)/i.test(s) ? s : ''
+}
+
 export function ProductThumb({ src, name = '', size = 36 }) {
+  const safeSrc = resolveDisplayImage(src)
   const [broken, setBroken] = useState(false)
   useEffect(() => {
     setBroken(false)
-  }, [src])
+  }, [safeSrc])
   const style = { width: size, height: size, borderRadius: Math.round(size / 3.6), flexShrink: 0, objectFit: 'cover', boxShadow: '0 0 0 1px color-mix(in srgb, var(--border) 70%, white)' }
-  return src && !broken
-    ? <img src={src} alt={name} loading="lazy" style={style} onError={() => setBroken(true)} />
-    : <span aria-hidden="true" className="flex items-center justify-center text-xs font-bold" style={{ ...style, background: 'var(--primary-light)', color: 'var(--primary)' }}>{name.charAt(0).toUpperCase() || '?'}</span>
+  return safeSrc && !broken
+    ? <img src={safeSrc} alt={name} loading="lazy" style={style} onError={() => setBroken(true)} />
+    : <span aria-hidden="true" className="flex items-center justify-center text-xs font-bold" style={{ ...style, background: 'var(--primary-light)', color: 'var(--primary)' }}>{String(name || '').charAt(0).toUpperCase() || '?'}</span>
+}
+
+export function FeaturedProductImage({ src, name = '', color = 'var(--primary)' }) {
+  const safeSrc = resolveDisplayImage(src)
+  const [broken, setBroken] = useState(false)
+  useEffect(() => {
+    setBroken(false)
+  }, [safeSrc])
+  if (safeSrc && !broken) {
+    return <img src={safeSrc} alt={name} onError={() => setBroken(true)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+  }
+  return (
+    <div aria-hidden="true" className="flex flex-col items-center justify-center w-full h-full px-4 text-center" style={{ background: 'var(--tint)', color }}>
+      <span className="flex items-center justify-center rounded-2xl font-bold text-xl mb-1.5" style={{ width: 46, height: 46, background: 'var(--primary-light)', color }}>
+        {String(name || '').charAt(0).toUpperCase() || '?'}
+      </span>
+      <span className="text-xs font-medium truncate max-w-full" style={{ color: 'var(--text-muted)' }}>{name}</span>
+    </div>
+  )
 }
 
 export function useFocusFlash(focus, type, clear) {

@@ -7,6 +7,7 @@ let channel = null
 const orgChannels = new Map()
 let orgRealtimeCallback = null
 let reconnectTimer = null
+let intentionallyStopping = false
 
 export function setOrgRealtimeHandler(fn) {
   orgRealtimeCallback = fn
@@ -16,6 +17,13 @@ export function addSseClient(res, user = null, filterOrgId = null) {
   const entry = { res, user, filterOrgId: filterOrgId ? String(filterOrgId) : null }
   clients.add(entry)
   return () => clients.delete(entry)
+}
+
+export function closeAllSseClients() {
+  for (const entry of clients) {
+    try { entry.res.end() } catch {}
+  }
+  clients.clear()
 }
 
 function shouldDeliverToClient(entry, table, meta = {}) {
@@ -69,6 +77,7 @@ function scheduleReconnect() {
 }
 
 export function startSupabaseRealtime() {
+  intentionallyStopping = false
   const sb = getSupabase()
   if (sb && !channel) {
     channel = sb
@@ -101,7 +110,7 @@ export function startSupabaseRealtime() {
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           console.log('[realtime] Subscribed to Supabase postgres_changes for MiniLikha_SuperAdmin public schema')
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || (status === 'CLOSED' && !intentionallyStopping)) {
           console.warn(`[realtime] Central channel status ${status} — scheduling reconnect`)
           scheduleReconnect()
         }
@@ -124,7 +133,7 @@ export function startSupabaseRealtime() {
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           console.log(`[realtime] Subscribed to Supabase postgres_changes for org DB: ${cfg.orgName}`)
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || (status === 'CLOSED' && !intentionallyStopping)) {
           console.warn(`[realtime] Org channel (${cfg.orgName}) status ${status} — scheduling reconnect`)
           scheduleReconnect()
         }
@@ -133,7 +142,8 @@ export function startSupabaseRealtime() {
   }
 }
 
-export async function restartSupabaseRealtime() {
+export async function stopSupabaseRealtime() {
+  intentionallyStopping = true
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
@@ -148,6 +158,9 @@ export async function restartSupabaseRealtime() {
     try { await client.removeChannel(ch) } catch {}
   }
   orgChannels.clear()
+}
 
+export async function restartSupabaseRealtime() {
+  await stopSupabaseRealtime()
   startSupabaseRealtime()
 }

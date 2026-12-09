@@ -1,5 +1,6 @@
 import { ensureSupabase, fetchAllRows } from '../lib/supabase.js'
 import { broadcastChange } from '../lib/realtime.js'
+import { pushChangeToOrgDb } from '../lib/orgSync.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
 import { mapCustomer } from '../utils/mappers.js'
 import { assertValidUuid, logActivity, resolveOrgList } from '../utils/helpers.js'
@@ -50,7 +51,7 @@ export async function createCustomer(req, res, next) {
         orgs: resolved.orgs,
         orders: Number(body.orders ?? 0),
         total: Number(body.total ?? 0),
-        last_order: body.last || 'Today',
+        last_order: body.last || '',
         updated_by: actor,
       })
       .select()
@@ -58,6 +59,7 @@ export async function createCustomer(req, res, next) {
     if (error) throw error
 
     await logActivity(null, actor, 'Create Customer', `Added customer ${data.name}`, '#22c55e')
+    await pushChangeToOrgDb({ tableName: 'customers', action: 'INSERT', row: data })
     broadcastChange('customers', 'INSERT', { recordId: data.id, orgId: data.org_id, orgIds: data.org_ids, updatedBy: actor })
 
     res.status(201).json({ customer: mapCustomer(data) })
@@ -92,12 +94,13 @@ export async function updateCustomer(req, res, next) {
     }
     if (body.orders !== undefined) updates.orders = Number(body.orders)
     if (body.total !== undefined) updates.total = Number(body.total)
-    if (body.last !== undefined) updates.last_order = body.last || 'Today'
+    if (body.last !== undefined) updates.last_order = body.last ?? ''
 
     const { data, error } = await sb.from('customers').update(updates).eq('id', id).select().single()
     if (error) throw error
 
     await logActivity(null, actor, 'Update Customer', `Updated customer ${data.name}`, '#3b82f6')
+    await pushChangeToOrgDb({ tableName: 'customers', action: 'UPDATE', row: data, oldRow: existing })
     broadcastChange('customers', 'UPDATE', { recordId: id, orgId: data.org_id, orgIds: data.org_ids, updatedBy: actor })
 
     res.json({ customer: mapCustomer(data) })
@@ -122,6 +125,7 @@ export async function deleteCustomer(req, res, next) {
     if (error) throw error
 
     await logActivity(null, actor, 'Delete Customer', `Removed customer ${existing.name}`, '#ef4444')
+    await pushChangeToOrgDb({ tableName: 'customers', action: 'DELETE', oldRow: existing })
     broadcastChange('customers', 'DELETE', { recordId: id, orgId: existing.org_id, orgIds: existing.org_ids, updatedBy: actor })
 
     res.json({ ok: true })

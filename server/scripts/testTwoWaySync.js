@@ -167,7 +167,7 @@ async function run() {
         const r2 = await apiReq('PUT', `/organizations/${org.id}`, orgToken, { desc: origDesc })
         const ev2 = await superSse.waitFor(e => e.table === 'organizations' && e.eventType === 'UPDATE' && e.recordId === org.id && e.updatedBy === orgActor)
         const ok = r1.status === 200 && r2.status === 200 && Boolean(ev1) && Boolean(ev2)
-        record(org.name, 'organizations', ok, `200/200, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
+        record(org.name, 'organizations', ok, `${r1.status}/${r2.status}, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
       } catch (err) {
         record(org.name, 'organizations', false, err.message)
       }
@@ -209,7 +209,7 @@ async function run() {
         await sb.from('products').update({ retail: 249, updated_by: directActor }).eq('id', prodId)
         const evDirect = await superSse.waitFor(e => e.table === 'products' && e.eventType === 'UPDATE' && e.recordId === prodId && e.updatedBy === directActor)
         const ok = r1.status === 200 && r2.status === 200 && Boolean(ev1) && Boolean(ev2) && Boolean(evDirect)
-        record(org.name, 'products', ok, `200/200, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}, DirectDB->SA=${Boolean(evDirect)}`)
+        record(org.name, 'products', ok, `${r1.status}/${r2.status}, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}, DirectDB->SA=${Boolean(evDirect)}`)
       } finally {
         if (prodId) await apiReq('DELETE', `/products/${prodId}`, superToken)
       }
@@ -226,7 +226,7 @@ async function run() {
         const r2 = await apiReq('PUT', `/inventory/${invId}`, orgToken, { stock: 35 })
         const ev2 = await superSse.waitFor(e => e.table === 'inventory_items' && e.eventType === 'UPDATE' && e.recordId === invId)
         const ok = r1.status === 200 && r2.status === 200 && Boolean(ev1) && Boolean(ev2) && r2.json?.item?.stock === 35
-        record(org.name, 'inventory_items', ok, `200/200, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
+        record(org.name, 'inventory_items', ok, `${r1.status}/${r2.status}, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
       } finally {
         if (invId) await apiReq('DELETE', `/inventory/${invId}`, superToken)
       }
@@ -243,7 +243,7 @@ async function run() {
         const r2 = await apiReq('PUT', `/materials/${matId}`, orgToken, { stock: 18 })
         const ev2 = await superSse.waitFor(e => e.table === 'raw_materials' && e.eventType === 'UPDATE' && e.recordId === matId)
         const ok = r1.status === 200 && r2.status === 200 && Boolean(ev1) && Boolean(ev2) && r2.json?.item?.stock === 18
-        record(org.name, 'raw_materials', ok, `200/200, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
+        record(org.name, 'raw_materials', ok, `${r1.status}/${r2.status}, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
       } finally {
         if (matId) await apiReq('DELETE', `/materials/${matId}`, superToken)
       }
@@ -260,7 +260,7 @@ async function run() {
         const r2 = await apiReq('PUT', `/customers/${custId}`, orgToken, { phone: '09222222222' })
         const ev2 = await superSse.waitFor(e => e.table === 'customers' && e.eventType === 'UPDATE' && e.recordId === custId)
         const ok = r1.status === 200 && r2.status === 200 && Boolean(ev1) && Boolean(ev2) && r2.json?.customer?.phone === '09222222222'
-        record(org.name, 'customers', ok, `200/200, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
+        record(org.name, 'customers', ok, `${r1.status}/${r2.status}, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
       } finally {
         if (custId) await apiReq('DELETE', `/customers/${custId}`, superToken)
       }
@@ -277,7 +277,7 @@ async function run() {
         const r2 = await apiReq('PUT', `/staff/${staffId}`, orgToken, { phone: '09998887777' })
         const ev2 = await superSse.waitFor(e => e.table === 'staff' && e.eventType === 'UPDATE' && e.recordId === staffId)
         const ok = r1.status === 200 && r2.status === 200 && Boolean(ev1) && Boolean(ev2) && r2.json?.staff?.phone === '09998887777'
-        record(org.name, 'staff', ok, `200/200, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
+        record(org.name, 'staff', ok, `${r1.status}/${r2.status}, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
       } finally {
         if (staffId) await apiReq('DELETE', `/staff/${staffId}`, superToken)
       }
@@ -301,7 +301,7 @@ async function run() {
         const r2 = await apiReq('PATCH', `/transactions/${txUuid}/status`, orgToken, { status: 'Pending' })
         const ev2 = await superSse.waitFor(e => e.table === 'transactions' && e.eventType === 'UPDATE' && e.recordId === txUuid)
         const ok = r1.status === 200 && r2.status === 200 && Boolean(ev1) && Boolean(ev2)
-        record(org.name, 'transactions', ok, `200/200, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
+        record(org.name, 'transactions', ok, `${r1.status}/${r2.status}, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}`)
       } finally {
         if (txInvNo) await apiReq('DELETE', `/transactions/${txInvNo}`, superToken)
       }

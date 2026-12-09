@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { peso, netSales } from '../utils.jsx'
+import { peso, netSales, resolveDisplayImage } from '../utils.jsx'
 
 export const ORG_HEX = { bead: '#e63976', crochet: '#22c55e', clay: '#3b82f6' }
 
@@ -11,14 +11,15 @@ export default function OrgSection({ org, index = 0, orgs = [org], products, tra
   const alerts = orgInv.filter(i => i.status !== 'Sufficient' && i.status !== 'In Stock')
   const sales = netSales(orgTx, orgs)
   const share = totalSales ? Math.round((sales / totalSales) * 100) : 0
-  const thumbs = orgProducts.filter(p => p.image).slice(0, 3)
+  const thumbs = orgProducts.filter(p => resolveDisplayImage(p.image)).slice(0, 3)
+  const coverImg = resolveDisplayImage(org.cover)
   const [brokenThumbs, setBrokenThumbs] = useState({})
   const displayOrgId = `ORG-${String(index + 1).padStart(3, '0')}`
 
   return (
     <section className="org-section card" style={{ padding: 0, overflow: 'hidden' }}>
       <div className="org-hero" style={{ borderRadius: 0, minHeight: 150 }}>
-        {org.cover && <img src={org.cover} alt={`${org.name} workspace`} />}
+        {coverImg && <img src={coverImg} alt={`${org.name} workspace`} />}
         <div className="org-hero-body flex flex-wrap justify-between items-end gap-3" style={{ padding: '22px 24px', minHeight: 150 }}>
           <div>
             <div className="flex items-center gap-2 mb-1" style={{ fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase', opacity: 0.85 }}>
@@ -53,10 +54,10 @@ export default function OrgSection({ org, index = 0, orgs = [org], products, tra
             brokenThumbs[p.id] ? (
               <span key={p.id} title={p.name} className="flex items-center justify-center text-xs font-bold"
                 style={{ width: 40, height: 40, borderRadius: 10, border: '2px solid #fff', boxShadow: '0 2px 6px rgba(61,26,36,0.15)', marginLeft: i ? -14 : 0, background: 'var(--primary-light)', color: 'var(--primary)' }}>
-                {p.name.charAt(0).toUpperCase()}
+                {(p.name || '?').charAt(0).toUpperCase()}
               </span>
             ) : (
-              <img key={p.id} src={p.image} alt={p.name} title={p.name} onError={() => setBrokenThumbs(prev => ({ ...prev, [p.id]: true }))}
+              <img key={p.id} src={resolveDisplayImage(p.image)} alt={p.name} title={p.name} onError={() => setBrokenThumbs(prev => ({ ...prev, [p.id]: true }))}
                 style={{ width: 40, height: 40, borderRadius: 10, objectFit: 'cover', border: '2px solid #fff', boxShadow: '0 2px 6px rgba(61,26,36,0.15)', marginLeft: i ? -14 : 0, background: 'var(--primary-light)' }} />
             )
           ))}

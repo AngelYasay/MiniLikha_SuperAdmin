@@ -33,7 +33,7 @@ export async function createOrganization(req, res, next) {
     const cover = await uploadDataUrlIfNeeded(body.cover || '', 'org-covers')
     const payload = {
       name: body.name.trim(),
-      code: body.code.trim() || `ORG-${Math.floor(100 + Math.random() * 900)}`,
+      code: (body.code || '').trim() || `ORG-${Math.floor(100 + Math.random() * 900)}`,
       db_key: dbKey,
       cover,
       color: body.color || dbKey,

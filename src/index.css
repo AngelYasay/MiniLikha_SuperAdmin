@@ -237,9 +237,9 @@ main.app-main {
 .table-soft th:first-child { border-radius: 10px 0 0 10px; }
 .table-soft th:last-child { border-radius: 0 10px 10px 0; }
 
-.olap-op { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 14px; text-align: left;
+.report-action-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 14px; text-align: left;
   border: 1px solid color-mix(in srgb, var(--border) 60%, white); background: var(--surface); transition: all 0.15s; }
-.olap-op:hover { border-color: var(--primary); }
+.report-action-card:hover { border-color: var(--primary); }
 
 .staff-card { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .staff-card:hover { transform: translateY(-3px); box-shadow: var(--shadow); }

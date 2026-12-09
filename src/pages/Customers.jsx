@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { OrgBadge, Portal, peso, useFocusFlash } from '../utils.jsx'
+import { OrgBadge, Portal, StatusBadge, peso, useFocusFlash } from '../utils.jsx'
 import { downloadCSV } from '../ReportPreview.jsx'
 import { formatDate, useAppSettings } from '../settings.js'
 
@@ -7,7 +7,8 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
   const settings = useAppSettings()
   const [search, setSearch] = useState('')
   const [filterOrg, setFilterOrg] = useState('All')
-  const [viewItem, setViewItem] = useState(null)
+  const [viewId, setViewId] = useState(null)
+  const viewItem = viewId ? (customers.find(c => String(c.id) === String(viewId)) || null) : null
 
   useEffect(() => {
     if (focus?.type !== 'customers' || !focus.id) return
@@ -19,7 +20,7 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
 
   const filtered = customers.filter(c =>
     (filterOrg === 'All' || (c.orgs || []).includes(filterOrg)) &&
-    (c.name.toLowerCase().includes(search.toLowerCase()) || (c.email || '').toLowerCase().includes(search.toLowerCase()))
+    ((c.name || '').toLowerCase().includes(search.toLowerCase()) || (c.email || '').toLowerCase().includes(search.toLowerCase()))
   )
 
   const handleExport = () => {
@@ -33,7 +34,10 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
   }
 
   const customerTx = viewItem
-    ? transactions.filter(t => (t.customer || '').trim().toLowerCase() === (viewItem.name || '').trim().toLowerCase())
+    ? transactions.filter(t =>
+        (t.customerId && String(t.customerId) === String(viewItem.id)) ||
+        (!t.customerId && (t.customer || '').trim().toLowerCase() === (viewItem.name || '').trim().toLowerCase())
+      )
     : []
 
   return (
@@ -61,7 +65,7 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
           <thead><tr><th>CUSTOMER ID</th><th>CUSTOMER NAME</th><th>EMAIL</th><th>CONTACT NUMBER</th><th>ORGANIZATIONS</th><th>TOTAL ORDERS</th><th>TOTAL SPENT</th><th>LAST ORDER</th></tr></thead>
           <tbody>
             {filtered.map((c) => (
-              <tr key={c.id} data-focus-id={`customers:${c.id}`} onClick={() => setViewItem(c)} style={{ cursor: 'pointer' }} title="Click to view customer details & order history">
+              <tr key={c.id} data-focus-id={`customers:${c.id}`} onClick={() => setViewId(c.id)} style={{ cursor: 'pointer' }} title="Click to view customer details & order history">
                 <td className="font-mono text-xs whitespace-nowrap" style={{ color: 'var(--primary)', fontWeight: 600 }}>CUS-{String(customers.indexOf(c) + 1).padStart(3, '0')}</td>
                 <td className="font-medium text-sm">{c.name}</td>
                 <td className="text-xs">{c.email || '—'}</td>
@@ -78,14 +82,14 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
       </div>
 
       {viewItem && <Portal>
-        <div className="modal-overlay" onClick={() => setViewItem(null)}>
+        <div className="modal-overlay" onClick={() => setViewId(null)}>
           <div className="card" style={{ width: 'min(520px, 94vw)', maxHeight: '88vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-start mb-4">
               <div>
                 <h2 className="font-bold text-lg">{viewItem.name}</h2>
                 <div className="font-mono text-xs" style={{ color: 'var(--primary)' }}>CUS-{String(customers.indexOf(viewItem) + 1).padStart(3, '0')}</div>
               </div>
-              <button onClick={() => setViewItem(null)} style={{ fontSize: 20, color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
+              <button onClick={() => setViewId(null)} style={{ fontSize: 20, color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
             </div>
             <div className="grid grid-cols-2 gap-3 mb-4 p-3 rounded-xl" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
               <div><div className="text-xs" style={{ color: 'var(--text-muted)' }}>Email</div><div className="text-sm font-medium" style={{ overflowWrap: 'anywhere' }}>{viewItem.email || '—'}</div></div>
@@ -95,7 +99,7 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
             </div>
             <div className="mb-4">
               <div className="text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>Linked Organizations</div>
-              <div className="flex flex-wrap gap-1.5">{(viewItem.orgs || []).length ? viewItem.orgs.map(o => <OrgBadge key={o} name={o} />) : <span className="text-xs" style={{ color: 'var(--text-muted)' }}>None assigned</span>}</div>
+              <div className="flex flex-wrap gap-1.5">{(viewItem.orgs || []).length ? [...new Set(viewItem.orgs || [])].map(o => <OrgBadge key={o} name={o} />) : <span className="text-xs" style={{ color: 'var(--text-muted)' }}>None assigned</span>}</div>
             </div>
             <div>
               <div className="text-xs font-semibold mb-2" style={{ color: 'var(--text-muted)' }}>Order History ({customerTx.length})</div>
@@ -103,13 +107,14 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
                 <p className="text-xs py-3" style={{ color: 'var(--text-muted)' }}>No recorded transactions for this customer yet.</p>
               ) : (
                 <table className="table-soft">
-                  <thead><tr><th>Invoice</th><th>Date</th><th>Organization</th><th>Amount</th></tr></thead>
+                  <thead><tr><th>Invoice</th><th>Date</th><th>Organization</th><th>Status</th><th>Amount</th></tr></thead>
                   <tbody>
                     {customerTx.map(tx => (
                       <tr key={tx.id}>
                         <td className="font-mono text-xs">{tx.id}</td>
                         <td className="text-xs">{formatDate(tx.date, settings)}</td>
                         <td><OrgBadge name={tx.org} /></td>
+                        <td><StatusBadge s={tx.status} /></td>
                         <td className="text-xs font-semibold">{peso(tx.amount)}</td>
                       </tr>
                     ))}
@@ -118,7 +123,7 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
               )}
             </div>
             <div className="flex justify-end gap-2 mt-5">
-              <button className="btn-ghost" onClick={() => setViewItem(null)}>Close</button>
+              <button className="btn-ghost" onClick={() => setViewId(null)}>Close</button>
             </div>
           </div>
         </div>

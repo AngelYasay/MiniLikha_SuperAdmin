@@ -9,7 +9,8 @@ export default function Transactions({ transactions, setTransactions, orgs, prod
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [showModal, setShowModal] = useState(false)
-  const [detailTx, setDetailTx] = useState(null)
+  const [detailTxId, setDetailTxId] = useState(null)
+  const detailTx = detailTxId ? (transactions.find(t => String(t.id) === String(detailTxId)) || null) : null
   const [confirm, setConfirm] = useState(null)
   const PER_PAGE = 12
 
@@ -150,14 +151,12 @@ export default function Transactions({ transactions, setTransactions, orgs, prod
   const handleStatusChange = async (tx, status) => {
     if (onUpdateTxStatus) {
       const ok = await onUpdateTxStatus(tx.id, status)
-      if (ok && detailTx?.id === tx.id) setDetailTx({ ...detailTx, status })
       if (ok) toast?.({ msg: `${tx.id} marked as ${status}.`, type: 'success' })
       return
     }
     if (setTransactions) {
       setTransactions(transactions.map(t => t.id === tx.id ? { ...t, status } : t))
     }
-    if (detailTx?.id === tx.id) setDetailTx({ ...detailTx, status })
     toast?.({ msg: `${tx.id} marked as ${status}.`, type: 'success' })
   }
 
@@ -168,7 +167,7 @@ export default function Transactions({ transactions, setTransactions, orgs, prod
     } else if (setTransactions) {
       setTransactions(transactions.filter(t => t.id !== id))
     }
-    if (detailTx?.id === id) setDetailTx(null)
+    if (detailTx?.id === id) setDetailTxId(null)
     setConfirm(null)
     toast?.({ msg: 'Transaction deleted.', type: 'success' })
   }
@@ -218,7 +217,7 @@ export default function Transactions({ transactions, setTransactions, orgs, prod
           <thead><tr><th>SALES ID</th><th>PRODUCT NAME</th><th>DIVISION</th><th>CUSTOMER</th><th>DATE</th><th>ORGANIZATION</th><th>QTY</th><th>AMOUNT</th><th>PAYMENT METHOD</th><th>STATUS</th></tr></thead>
           <tbody>
             {filtered.slice((curPage - 1) * PER_PAGE, curPage * PER_PAGE).map(tx => (
-              <tr key={tx.id} data-focus-id={`transactions:${tx.id}`} onClick={() => setDetailTx(tx)} style={{ cursor: 'pointer' }} title="Click to view transaction details">
+              <tr key={tx.id} data-focus-id={`transactions:${tx.id}`} onClick={() => setDetailTxId(tx.id)} style={{ cursor: 'pointer' }} title="Click to view transaction details">
                 <td className="font-mono text-xs" style={{ color: 'var(--primary)', fontWeight: 600 }}>{tx.id}</td>
                 <td><div className="flex items-center gap-2.5"><ProductThumb src={productImage(products, tx.product, tx.org)} name={tx.product || ''} /><span className="font-medium text-sm">{tx.product || '—'}</span></div></td>
                 <td className="text-xs">{tx.division || '—'}</td>
@@ -240,14 +239,14 @@ export default function Transactions({ transactions, setTransactions, orgs, prod
       {confirm && <ConfirmModal msg={`Delete transaction "${confirm.id}"?`} onConfirm={() => handleDelete(confirm.id)} onCancel={() => setConfirm(null)} />}
 
       {detailTx && <Portal>
-        <div className="modal-overlay" onClick={() => setDetailTx(null)}>
+        <div className="modal-overlay" onClick={() => setDetailTxId(null)}>
           <div className="card" style={{ width: 'min(540px, 94vw)', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-start mb-4">
               <div>
                 <div className="font-mono text-xs font-semibold" style={{ color: 'var(--primary)' }}>{detailTx.id}</div>
                 <h2 className="font-bold text-lg">Transaction Details</h2>
               </div>
-              <button onClick={() => setDetailTx(null)} style={{ fontSize: 20, color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
+              <button onClick={() => setDetailTxId(null)} style={{ fontSize: 20, color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
             </div>
             <div className="grid grid-cols-2 gap-3 p-3 rounded-xl mb-4" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
               <div><div className="text-xs" style={{ color: 'var(--text-muted)' }}>Customer</div><div className="text-sm font-semibold">{detailTx.customer}</div></div>
@@ -279,7 +278,7 @@ export default function Transactions({ transactions, setTransactions, orgs, prod
               <div className="flex justify-between font-bold text-base pt-1" style={{ borderTop: '1px solid var(--border)' }}><span>Grand Total</span><span style={{ color: 'var(--primary)' }}>{peso(detailTx.amount)}</span></div>
             </div>
             <div className="flex justify-end gap-2 mt-4">
-              <button className="btn-ghost" onClick={() => setDetailTx(null)}>Close</button>
+              <button className="btn-ghost" onClick={() => setDetailTxId(null)}>Close</button>
             </div>
           </div>
         </div>

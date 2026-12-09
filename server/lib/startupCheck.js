@@ -16,6 +16,7 @@ const REQUIRED_TABLES = [
   'products',
   'inventory_items',
   'raw_materials',
+  'suppliers',
   'customers',
   'transactions',
   'transaction_items',
@@ -29,8 +30,8 @@ const REQUIRED_COLUMNS = {
   inventory_items: ['org_id', 'updated_by', 'external_source', 'external_id'],
   raw_materials: ['org_id', 'updated_by', 'external_source', 'external_id'],
   transactions: ['org_id', 'updated_by', 'external_source', 'external_id'],
-  customers: ['org_id', 'org_ids', 'updated_by', 'external_source', 'external_id'],
-  staff: ['org_id', 'org_ids', 'updated_by', 'external_source', 'external_id'],
+  customers: ['org_id', 'org_ids', 'updated_by', 'external_source', 'external_id', 'external_refs'],
+  staff: ['org_id', 'org_ids', 'updated_by', 'external_source', 'external_id', 'external_refs'],
 }
 
 const REQUIRED_INTERNAL_TABLES = [
@@ -300,7 +301,7 @@ async function pullOrgStaffFromDb(centralClient, usedCodes, dbUrl, orgName, asse
   try {
     await client.connect()
     const { rows: tbls } = await client.query(
-      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('staff', 'users', 'profiles')"
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('staff', 'users', 'profiles', 'staff_management')"
     )
     const tableSet = new Set(tbls.map(t => t.table_name))
 
@@ -327,6 +328,24 @@ async function pullOrgStaffFromDb(centralClient, usedCodes, dbUrl, orgName, asse
           status: String(r.status || 'Active').toLowerCase() === 'inactive' ? 'Inactive' : 'Active',
           employment: r.employment || 'Full-time',
           photo: resolveRemotePhoto(r.photo || r.avatar_url || r.avatar, assetBaseUrl),
+        })
+      }
+    }
+
+    if (tableSet.has('staff_management')) {
+      const { rows } = await client.query('SELECT * FROM public.staff_management ORDER BY staff_id ASC')
+      for (const r of rows) {
+        const name = r.full_name || r.email || 'Staff Member'
+        await upsertStaffMember(centralClient, usedCodes, {
+          name,
+          email: r.email,
+          phone: r.contact_number || '',
+          address: '',
+          role: normalizeStaffRole(r.position),
+          orgs: [orgName],
+          status: 'Active',
+          employment: 'Full-time',
+          photo: '',
         })
       }
     }
@@ -705,6 +724,7 @@ export async function runStartupCheck() {
   // Check missing tables/columns OR edited/new SQL migrations & seeds via Postgres
   let needsMigration = false
   let hasChangedSql = false
+  let tableSet = new Set()
   const pgClient = new pg.Client({ connectionString: process.env.SUPABASE_DB_URL, ssl: { rejectUnauthorized: false } })
   try {
     await pgClient.connect()
@@ -713,7 +733,7 @@ export async function runStartupCheck() {
     const { rows: existingTables } = await pgClient.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
     )
-    const tableSet = new Set(existingTables.map(r => r.table_name))
+    tableSet = new Set(existingTables.map(r => r.table_name))
     const { rows: existingInternalTables } = await pgClient.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'minilikha_internal'"
     )

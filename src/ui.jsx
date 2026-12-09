@@ -68,7 +68,9 @@ export function Segmented({ options, value, onChange, solid = false }) {
   return (
     <div className={`seg ${solid ? 'solid' : ''}`} role="tablist">
       {options.map(o => {
-        const [key, label] = Array.isArray(o) ? o : [o, o]
+        const [key, label] = Array.isArray(o)
+          ? o
+          : (o && typeof o === 'object' ? [o.value, o.label ?? o.value] : [o, o])
         return <button key={key} type="button" role="tab" aria-selected={value === key} className={value === key ? 'active' : ''} onClick={() => onChange(key)}>{label}</button>
       })}
     </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { NavIcon } from '../utils.jsx'
+import { NavIcon, resolveDisplayImage } from '../utils.jsx'
 import { SIDEBAR_ITEMS } from '../constants.js'
 
 function buildResults(q, data) {
@@ -17,6 +17,20 @@ function buildResults(q, data) {
     { group: 'Sales Management', items: transactions.filter(x => has(x.id, x.customer, x.product, x.org, x.status)).map(x => ({ id: x.id, title: `${x.id} — ${x.customer}`, sub: `${x.org} · ${x.status}`, page: 'transactions', focusType: 'transactions', focusId: x.id, icon: 'transactions' })) },
     { group: 'Staff', items: staff.filter(m => has(m.name, m.email, m.role, m.staffId)).map(m => ({ id: m.id, title: m.name, sub: m.role, page: 'staff', focusType: 'staff', focusId: m.id, initials: m.name })) },
   ].map(g => ({ ...g, items: g.items.slice(0, 4) })).filter(g => g.items.length)
+}
+
+function SearchResultThumb({ img, initials, icon, title }) {
+  const safeSrc = resolveDisplayImage(img)
+  const [broken, setBroken] = useState(false)
+  useEffect(() => {
+    setBroken(false)
+  }, [safeSrc])
+  if (safeSrc && !broken) {
+    return <img src={safeSrc} alt="" onError={() => setBroken(true)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+  }
+  const letters = String(initials || title || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase()
+  if (initials || (!icon && letters)) return letters || '?'
+  return <NavIcon name={icon} color="var(--primary)" />
 }
 
 export { buildResults }
@@ -91,9 +105,7 @@ export default function SearchBox({ search, setSearch, data, setPage, openOrg, o
                     onMouseEnter={e => e.currentTarget.style.background = 'var(--bg)'}
                     onMouseLeave={e => e.currentTarget.style.background = 'none'}>
                     <span className="flex items-center justify-center flex-shrink-0" style={{ width: 30, height: 30, borderRadius: 8, background: 'var(--primary-light)', overflow: 'hidden', fontSize: 11, fontWeight: 700, color: 'var(--primary)' }}>
-                      {r.img ? <img src={r.img} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        : r.initials ? r.initials.split(' ').map(w => w[0]).join('').slice(0, 2)
-                        : <NavIcon name={r.icon} color="var(--primary)" />}
+                      <SearchResultThumb img={r.img} initials={r.initials} icon={r.icon} title={r.title} />
                     </span>
                     <span style={{ minWidth: 0 }}>
                       <span className="block truncate font-medium">{r.title}</span>
