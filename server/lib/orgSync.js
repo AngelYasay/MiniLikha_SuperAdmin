@@ -464,9 +464,11 @@ async function upsertTransaction(centralClient, orgRow, tx, changedTables) {
 
   if (found.length > 0) {
     const cur = found[0]
+    const dateOnly = value => value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10)
     const same =
       cur.status === tx.status &&
       Number(cur.amount) === Number(tx.amount) &&
+      dateOnly(cur.tx_date) === dateOnly(tx.txDate) &&
       cur.customer_name === tx.customerName &&
       cur.product_summary === tx.productSummary &&
       cur.external_id === tx.externalId
@@ -475,12 +477,12 @@ async function upsertTransaction(centralClient, orgRow, tx, changedTables) {
 
     await centralClient.query(
       `UPDATE public.transactions
-          SET status = $1, amount = $2, subtotal = $3, tax_amount = $4, customer_name = $5,
-              product_summary = $6, items_count = $7, payment_method = $8,
-              external_source = $9, external_id = $10, updated_by = $11
-        WHERE id = $12`,
+          SET status = $1, amount = $2, subtotal = $3, tax_amount = $4, tx_date = $5, customer_name = $6,
+              product_summary = $7, items_count = $8, payment_method = $9,
+              external_source = $10, external_id = $11, updated_by = $12
+        WHERE id = $13`,
       [
-        tx.status, tx.amount, tx.subtotal, tx.taxAmount, tx.customerName,
+        tx.status, tx.amount, tx.subtotal, tx.taxAmount, tx.txDate, tx.customerName,
         tx.productSummary, tx.itemsCount, tx.paymentMethod, tx.externalSource, tx.externalId,
         `${tx.externalSource}-sync`, cur.id,
       ]

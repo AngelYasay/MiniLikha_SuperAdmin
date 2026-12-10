@@ -1,5 +1,53 @@
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
+export function getReportPeriodOptions(transactions, mode, timeZone = 'Asia/Manila') {
+  if (!['year', 'quarter', 'month', 'day'].includes(mode)) return []
+  const transactionDates = transactions
+    .map(transaction => getReportDateParts(transaction.date, timeZone))
+    .filter(Boolean)
+
+  if (mode === 'year') {
+    const currentYear = getReportDateParts(new Date(), timeZone).year
+    const latestYear = Math.max(2023, currentYear, ...transactionDates.map(date => date.year))
+    return Array.from({ length: latestYear - 2023 + 1 }, (_, index) => {
+      const year = String(2023 + index)
+      return { value: year, label: year }
+    })
+  }
+
+  const dates = transactionDates
+    .filter(date => date.year >= 2023)
+    .sort((a, b) => getReportDateKey(a).localeCompare(getReportDateKey(b)))
+  const keys = new Set(dates.map(date => {
+    if (mode === 'quarter') return `${date.year}-Q${Math.floor(date.month / 3) + 1}`
+    if (mode === 'month') return `${date.year}-${String(date.month + 1).padStart(2, '0')}`
+    return getReportDateKey(date)
+  }))
+
+  const dayFormatter = mode === 'day'
+    ? new Intl.DateTimeFormat('en-PH', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      })
+    : null
+  return [...keys].sort().map(value => {
+    if (mode === 'quarter') {
+      const [year, quarter] = value.split('-Q')
+      return { value, label: `Q${quarter} ${year}` }
+    }
+    if (mode === 'month') {
+      const [year, month] = value.split('-').map(Number)
+      return { value, label: `${MONTHS[month - 1]} ${year}` }
+    }
+    const [year, month, day] = value.split('-').map(Number)
+    const date = new Date(Date.UTC(year, month - 1, day))
+    const label = dayFormatter.format(date)
+    return { value, label }
+  })
+}
+
 export function getReportDateParts(value, timeZone = 'Asia/Manila') {
   if (!value) return null
   const raw = String(value).trim()

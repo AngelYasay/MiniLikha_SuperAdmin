@@ -8,7 +8,7 @@ import {
 import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, netSales, productImage } from '../utils.jsx'
 import ReportPreview, { buildReport } from '../ReportPreview.jsx'
 import { ORG_HEX } from './OrgSection.jsx'
-import { PageHeader, CardHead, Icon, KpiCard, Segmented } from '../ui.jsx'
+import { PageHeader, CardHead, Icon, KpiCard } from '../ui.jsx'
 import { reportsApi } from '../api/resources.js'
 import { formatDate, resolveTimeZone, useAppSettings } from '../settings.js'
 import {
@@ -16,15 +16,15 @@ import {
   getPreviousReportPeriod,
   getReportDateKey,
   getReportDateParts,
+  getReportPeriodOptions,
   getReportPeriodRange,
   isTransactionInPeriod,
 } from '../reporting.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const monthKey = (d) => `${d.getFullYear()}-${d.getMonth()}`
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
-const MODES = [['day', 'Daily'], ['month', 'Monthly'], ['quarter', 'Quarterly'], ['year', 'Yearly']]
+const PERIOD_MODES = [['year', 'Year'], ['quarter', 'Quarter'], ['month', 'Month'], ['day', 'Day']]
 const MODE_LABELS = { day: 'Day', month: 'Month', quarter: 'Quarter', year: 'Year' }
 
 function dateParts(value, settings) {
@@ -50,155 +50,259 @@ function isTxInPeriod(tx, period, settings) {
   return isTransactionInPeriod(tx, period, resolveTimeZone(settings?.timezone))
 }
 
-function PeriodPicker({ value, activeLabel, hasTimeFilter, onChange, onResetPeriod, txDates, settings, openRequest, onOpenHandled }) {
+function PeriodPicker({ value, transactions, settings, onChange, onReset }) {
   const [open, setOpen] = useState(false)
-  const [mode, setMode] = useState(value.mode)
-  const [cursor, setCursor] = useState({ year: value.year, month: value.month })
+  const [mode, setMode] = useState(null)
+  const [draft, setDraft] = useState(null)
+  const [cursor, setCursor] = useState({ year: 2020, month: 0 })
   const ref = useRef(null)
-  const nowParts = dateParts(new Date(), settings)
-  const now = new Date(nowParts.year, nowParts.month, nowParts.day, 12)
-  const days = new Set(txDates.map(d => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`))
-  const months = new Set(txDates.map(monthKey))
-  const quarters = new Set(txDates.map(d => `${d.getFullYear()}-${Math.floor(d.getMonth() / 3)}`))
-  const years = new Set(txDates.map(d => d.getFullYear()))
-  const yearStart = Math.floor(cursor.year / 12) * 12
+  const timezone = resolveTimeZone(settings?.timezone)
+  const years = useMemo(
+    () => getReportPeriodOptions(transactions, 'year', timezone).map(option => Number(option.value)),
+    [transactions, timezone]
+  )
+  const salesDays = useMemo(() => {
+    const keys = new Set()
+    transactions.forEach(transaction => {
+      const date = dateParts(transaction.date, settings)
+      if (date) keys.add(dateKey(date))
+    })
+    return keys
+  }, [transactions, settings])
+  const salesMonths = useMemo(() => {
+    const keys = new Set()
+    transactions.forEach(transaction => {
+      const date = dateParts(transaction.date, settings)
+      if (date) keys.add(`${date.year}-${String(date.month).padStart(2, '0')}`)
+    })
+    return keys
+  }, [transactions, settings])
+  const latest = useMemo(() => {
+    return transactions
+      .map(transaction => dateParts(transaction.date, settings))
+      .filter(Boolean)
+      .reduce((latestDate, date) => !latestDate || dateKey(date) > dateKey(latestDate) ? date : latestDate, null)
+      || dateParts(new Date(), settings)
+  }, [transactions, settings])
+  const latestKey = dateKey(latest)
+  const firstYear = years[0] || 2020
+  const firstWeekday = new Date(cursor.year, cursor.month, 1).getDay()
+  const daysInMonth = new Date(cursor.year, cursor.month + 1, 0).getDate()
 
   useEffect(() => {
-    if (!open) return
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+    if (!open) return undefined
+    const close = event => {
+      if (event.type === 'keydown' && event.key === 'Escape') setOpen(false)
+      if (event.type === 'mousedown' && ref.current && !ref.current.contains(event.target)) setOpen(false)
+    }
     document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', close)
+    }
   }, [open])
 
-  useEffect(() => {
-    if (!openRequest) return
+  const begin = () => {
+    if (open) {
+      setOpen(false)
+      return
+    }
+    const seed = value || latest
+    setDraft({ year: seed.year, month: seed.month, day: seed.day })
+    setCursor({ year: seed.year, month: seed.month })
+    setMode(null)
     setOpen(true)
-    onOpenHandled()
-  }, [openRequest, onOpenHandled])
-
-  const pick = (p) => { onChange({ ...p, mode }); setOpen(false) }
-  const step = (n) => {
-    if (mode === 'day') { const d = new Date(cursor.year, cursor.month + n, 1); setCursor({ year: d.getFullYear(), month: d.getMonth() }) }
-    else setCursor({ ...cursor, year: cursor.year + n * (mode === 'year' ? 12 : 1) })
   }
-  const nextDisabled = mode === 'day'
-    ? (cursor.year > now.getFullYear() || (cursor.year === now.getFullYear() && cursor.month >= now.getMonth()))
-    : mode === 'year' ? yearStart + 12 > now.getFullYear() : cursor.year >= now.getFullYear()
-  const title = mode === 'day' ? `${FULL_MONTHS[cursor.month]} ${cursor.year}` : mode === 'year' ? `${yearStart} – ${yearStart + 11}` : `${cursor.year}`
-
-  const PickerCell = ({ label, sub, selected, disabled, dot, onClick }) => (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className="relative rounded-lg py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed"
-      style={{ background: selected ? 'var(--primary)' : 'transparent', color: selected ? '#fff' : disabled ? '#d6c3c9' : 'var(--text)' }}
-    >
-      {label}{sub && <span className="block" style={{ fontSize: 10, opacity: 0.7 }}>{sub}</span>}
-      {dot && !selected && <span className="absolute left-1/2 -translate-x-1/2 rounded-full" style={{ bottom: 3, width: 4, height: 4, background: 'var(--primary)' }} />}
-    </button>
-  )
-
-  const first = new Date(cursor.year, cursor.month, 1).getDay()
-  const dim = new Date(cursor.year, cursor.month + 1, 0).getDate()
+  const chooseMode = nextMode => {
+    setMode(nextMode)
+    if (nextMode === 'quarter') {
+      setDraft(current => ({ ...current, month: Math.floor(current.month / 3) * 3 }))
+    }
+    if (nextMode === 'month') {
+      setDraft(current => {
+        const availableMonths = Array.from({ length: 12 }, (_, month) => month)
+          .filter(month => salesMonths.has(`${current.year}-${String(month).padStart(2, '0')}`))
+        return { ...current, month: availableMonths.includes(current.month) ? current.month : availableMonths[0] }
+      })
+    }
+  }
+  const chooseYear = year => {
+    setDraft(current => {
+      const availableMonths = Array.from({ length: 12 }, (_, month) => month)
+        .filter(month => salesMonths.has(`${year}-${String(month).padStart(2, '0')}`))
+      const month = mode === 'month' && !availableMonths.includes(current.month)
+        ? availableMonths[0]
+        : current.month
+      return { ...current, year, month }
+    })
+    setCursor(current => ({ ...current, year }))
+  }
+  const chooseMonth = month => {
+    setDraft(current => ({ ...current, month }))
+    setCursor(current => ({ ...current, month }))
+  }
+  const apply = () => {
+    if (!mode || !draft) return
+    const next = mode === 'year'
+      ? { mode, year: draft.year, month: 0, day: 1 }
+      : mode === 'quarter'
+        ? { mode, year: draft.year, month: draft.month, day: 1 }
+        : mode === 'month'
+          ? { mode, year: draft.year, month: draft.month, day: 1 }
+          : { mode, year: draft.year, month: draft.month, day: draft.day }
+    onChange(next)
+    setOpen(false)
+  }
+  const stepMonth = amount => {
+    const next = new Date(cursor.year, cursor.month + amount, 1)
+    setCursor({ year: next.getFullYear(), month: next.getMonth() })
+    setDraft(current => ({ ...current, year: next.getFullYear(), month: next.getMonth() }))
+  }
 
   return (
     <div className="relative" ref={ref}>
       <button
         type="button"
-        onClick={() => { setMode(value.mode); setCursor({ year: value.year, month: value.month }); setOpen(!open) }}
-        className="flex items-center gap-2 rounded-xl px-4 py-2 text-sm"
+        onClick={begin}
+        className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm"
         style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-label={`Choose reporting period; current period is ${formatPeriodLabel(value, settings)}`}
       >
         <Icon name="calendar" size={15} color="var(--primary)" />
-        <span className="text-xs font-semibold rounded-md px-1.5 py-0.5" style={{ background: 'var(--primary-light)', color: 'var(--primary)' }}>
-          {hasTimeFilter ? (MODE_LABELS[value.mode] || 'Period') : 'Period'}
-        </span>
-        <span className="font-semibold">{activeLabel}</span>
+        <span className="text-xs font-semibold rounded-md px-1.5 py-0.5" style={{ background: 'var(--primary-light)', color: 'var(--primary)' }}>Period</span>
+        <span className="font-semibold">{formatPeriodLabel(value, settings)}</span>
       </button>
       {open && (
-        <div className="period-popover dropdown-anim card absolute right-0 mt-2 z-20" style={{ width: 'min(300px, calc(100vw - 32px))', padding: 14 }} role="dialog" aria-label="Choose reporting period">
-          <div className="mb-3 flex justify-center"><Segmented options={MODES} value={mode} onChange={setMode} /></div>
-          <div className="flex items-center justify-between mb-2">
-            <button type="button" aria-label="Previous" onClick={() => step(-1)} className="px-2 text-lg" style={{ color: 'var(--text-muted)' }}>‹</button>
-            <span className="font-bold text-sm">{title}</span>
-            <button type="button" aria-label="Next" disabled={nextDisabled} onClick={() => step(1)} className="px-2 text-lg disabled:opacity-30" style={{ color: 'var(--text-muted)' }}>›</button>
+        <div className="period-popover dropdown-anim card absolute right-0 mt-2 z-20" style={{ width: 'min(320px, calc(100vw - 32px))', padding: 14 }} role="dialog" aria-label="Choose reporting period">
+          <div className="grid grid-cols-4 gap-1.5">
+            {PERIOD_MODES.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="rounded-lg py-2 text-xs font-semibold"
+                style={{
+                  background: mode === key ? 'var(--primary)' : 'var(--bg)',
+                  color: mode === key ? '#fff' : 'var(--text)',
+                  border: '1px solid var(--border)',
+                }}
+                aria-pressed={mode === key}
+                onClick={() => chooseMode(key)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
-          {mode === 'day' && <>
-            <div className="grid grid-cols-7 gap-0.5 mb-1">{WEEKDAYS.map(w => <span key={w} className="text-center text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{w}</span>)}</div>
-            <div className="grid grid-cols-7 gap-0.5">
-              {Array.from({ length: first }, (_, i) => <span key={`b${i}`} />)}
-              {Array.from({ length: dim }, (_, i) => i + 1).map(d => (
-                <PickerCell
-                  key={d}
-                  label={d}
-                  disabled={new Date(cursor.year, cursor.month, d) > now}
-                  selected={hasTimeFilter && value.mode === 'day' && value.year === cursor.year && value.month === cursor.month && value.day === d}
-                  dot={days.has(`${cursor.year}-${cursor.month}-${d}`)}
-                  onClick={() => pick({ year: cursor.year, month: cursor.month, day: d })}
-                />
-              ))}
-            </div>
-          </>}
-          {mode === 'month' && (
-            <div className="grid grid-cols-3 gap-1.5">
-              {MONTHS.map((m, i) => (
-                <PickerCell
-                  key={m}
-                  label={m}
-                  disabled={new Date(cursor.year, i, 1) > now}
-                  selected={hasTimeFilter && value.mode === 'month' && value.year === cursor.year && value.month === i}
-                  dot={months.has(`${cursor.year}-${i}`)}
-                  onClick={() => pick({ year: cursor.year, month: i, day: 1 })}
-                />
-              ))}
+          {mode && draft && (
+            <div className="mt-3">
+              {mode !== 'day' && (
+                <label className="block text-xs font-semibold mb-2">
+                  Year
+                  <select className="mt-1" value={draft.year} onChange={event => chooseYear(Number(event.target.value))} aria-label="Choose year" disabled={!years.length}>
+                    {years.map(year => <option key={year} value={year}>{year}</option>)}
+                  </select>
+                </label>
+              )}
+
+              {mode === 'quarter' && (
+                <div className="grid grid-cols-2 gap-2">
+                  {[0, 1, 2, 3].map(quarter => (
+                    <button
+                      key={quarter}
+                      type="button"
+                      className="rounded-lg py-3 text-sm font-semibold"
+                      style={{
+                        background: Math.floor(draft.month / 3) === quarter ? 'var(--primary)' : 'var(--bg)',
+                        color: Math.floor(draft.month / 3) === quarter ? '#fff' : 'var(--text)',
+                        border: '1px solid var(--border)',
+                      }}
+                      aria-pressed={Math.floor(draft.month / 3) === quarter}
+                      onClick={() => setDraft(current => ({ ...current, month: quarter * 3 }))}
+                    >
+                      Q{quarter + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {mode === 'month' && (
+                <label className="block text-xs font-semibold">
+                  Month
+                  <select className="mt-1" value={draft.month} onChange={event => chooseMonth(Number(event.target.value))} aria-label="Choose month">
+                    {FULL_MONTHS.map((month, index) => (
+                      <option key={month} value={index} disabled={!salesMonths.has(`${draft.year}-${String(index).padStart(2, '0')}`)}>{month}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {mode === 'day' && (
+                <>
+                  <div className="grid grid-cols-2 gap-2 mb-2">
+                    <label className="text-xs font-semibold">
+                      Year
+                      <select className="mt-1" value={cursor.year} onChange={event => chooseYear(Number(event.target.value))} aria-label="Calendar year" disabled={!years.length}>
+                        {years.map(year => <option key={year} value={year}>{year}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-xs font-semibold">
+                      Month
+                      <select className="mt-1" value={cursor.month} onChange={event => chooseMonth(Number(event.target.value))} aria-label="Calendar month">
+                        {FULL_MONTHS.map((month, index) => <option key={month} value={index}>{month}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="flex items-center justify-between mb-2">
+                    <button type="button" aria-label="Previous month" onClick={() => stepMonth(-1)} disabled={cursor.year === firstYear && cursor.month === 0} className="px-2 text-lg disabled:opacity-30" style={{ color: 'var(--text-muted)' }}>‹</button>
+                    <span className="font-bold text-sm">{FULL_MONTHS[cursor.month]} {cursor.year}</span>
+                    <button type="button" aria-label="Next month" onClick={() => stepMonth(1)} disabled={cursor.year > latest.year || (cursor.year === latest.year && cursor.month >= latest.month)} className="px-2 text-lg disabled:opacity-30" style={{ color: 'var(--text-muted)' }}>›</button>
+                  </div>
+                  <div className="grid grid-cols-7 gap-0.5 mb-1">
+                    {WEEKDAYS.map(day => <span key={day} className="text-center text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{day}</span>)}
+                  </div>
+                  <div className="grid grid-cols-7 gap-0.5">
+                    {Array.from({ length: firstWeekday }, (_, index) => <span key={`blank-${index}`} />)}
+                    {Array.from({ length: daysInMonth }, (_, index) => index + 1).map(day => {
+                      const key = dateKey({ year: cursor.year, month: cursor.month, day })
+                      const selected = draft.year === cursor.year && draft.month === cursor.month && draft.day === day
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          disabled={!salesDays.has(key) || key > latestKey}
+                          onClick={() => setDraft(current => ({ ...current, year: cursor.year, month: cursor.month, day }))}
+                          className="relative rounded-lg py-2 text-sm font-medium disabled:cursor-not-allowed"
+                          style={{ background: selected ? 'var(--primary)' : 'transparent', color: selected ? '#fff' : !salesDays.has(key) || key > latestKey ? '#d6c3c9' : 'var(--text)' }}
+                        >
+                          {day}
+                          {salesDays.has(key) && !selected && <span className="absolute left-1/2 -translate-x-1/2 rounded-full" style={{ bottom: 3, width: 4, height: 4, background: 'var(--primary)' }} />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-center justify-between mt-3">
+                {value
+                  ? <button type="button" className="btn-ghost" style={{ padding: '4px 8px', fontSize: 11 }} onClick={() => { onReset(); setOpen(false) }}>All time</button>
+                  : <span />}
+                <div className="flex items-center gap-2">
+                  <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
+                  <button type="button" className="btn-primary" onClick={apply} disabled={!years.length}>Apply</button>
+                </div>
+              </div>
             </div>
           )}
-          {mode === 'quarter' && (
-            <div className="grid grid-cols-2 gap-1.5">
-              {[0, 1, 2, 3].map(q => (
-                <PickerCell
-                  key={q}
-                  label={`Q${q + 1}`}
-                  sub={`${MONTHS[q * 3]} – ${MONTHS[q * 3 + 2]}`}
-                  disabled={new Date(cursor.year, q * 3, 1) > now}
-                  selected={hasTimeFilter && value.mode === 'quarter' && value.year === cursor.year && Math.floor(value.month / 3) === q}
-                  dot={quarters.has(`${cursor.year}-${q}`)}
-                  onClick={() => pick({ year: cursor.year, month: q * 3, day: 1 })}
-                />
-              ))}
+
+          {!mode && value && (
+            <div className="flex justify-end mt-3">
+              <button type="button" className="btn-ghost" style={{ padding: '4px 8px', fontSize: 11 }} onClick={() => { onReset(); setOpen(false) }}>All time</button>
             </div>
           )}
-          {mode === 'year' && (
-            <div className="grid grid-cols-3 gap-1.5">
-              {Array.from({ length: 12 }, (_, i) => yearStart + i).map(y => (
-                <PickerCell
-                  key={y}
-                  label={y}
-                  disabled={y > now.getFullYear()}
-                  selected={hasTimeFilter && value.mode === 'year' && value.year === y}
-                  dot={years.has(y)}
-                  onClick={() => pick({ year: y, month: 0, day: 1 })}
-                />
-              ))}
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-2 mt-3">
-            <p className="text-xs" style={{ color: 'var(--text-muted)', margin: 0 }}>Dots mark sales.</p>
-            {hasTimeFilter && (
-              <button
-                type="button"
-                className="btn-ghost"
-                style={{ padding: '3px 8px', fontSize: 11 }}
-                onClick={() => { onResetPeriod(); setOpen(false) }}
-              >
-                All time
-              </button>
-            )}
-          </div>
         </div>
       )}
     </div>
@@ -214,30 +318,13 @@ export default function Reports({ orgs, transactions, products, inventory, custo
   const [serverTransactions, setServerTransactions] = useState(null)
   const [comparisonTx, setComparisonTx] = useState([])
   const [reportLoading, setReportLoading] = useState(false)
-  const [pickerOpenRequest, setPickerOpenRequest] = useState(false)
   const requestId = useRef(0)
-
-  const txDates = useMemo(() => transactions
-    .map(t => dateParts(t.date, settings))
-    .filter(Boolean)
-    .map(d => new Date(d.year, d.month, d.day, 12)), [transactions, settings])
-  const latest = useMemo(() => {
-    if (!txDates.length) {
-      const current = dateParts(new Date(), settings)
-      return new Date(current.year, current.month, current.day, 12)
-    }
-    return new Date(Math.max(...txDates.map(date => date.getTime())))
-  }, [txDates, settings])
-
-  const pickerValue = period || {
-    mode: 'month',
-    year: latest.getFullYear(),
-    month: latest.getMonth(),
-    day: latest.getDate(),
-  }
-  const hasTimeFilter = Boolean(period)
   const label = formatPeriodLabel(period, settings)
   const scopeName = orgScope === 'All' ? 'All Organizations' : orgScope
+  const periodTransactions = useMemo(
+    () => transactions.filter(transaction => orgScope === 'All' || transaction.org === orgScope),
+    [transactions, orgScope]
+  )
 
   useEffect(() => {
     if (!period) {
@@ -465,18 +552,11 @@ export default function Reports({ orgs, transactions, products, inventory, custo
     <div>
       <PageHeader
         eyebrow="Business Intelligence"
-        title="Sales Report & Analytics"
+        title="Reports & Analytics"
         sub={(
           <span>
             Sales, inventory, and customer overview for {scopeName} ·{' '}
-            <button
-              type="button"
-              className="report-period-link"
-              aria-label={`Choose reporting period; current period is ${label}`}
-              onClick={() => setPickerOpenRequest(true)}
-            >
-              {label}
-            </button>
+            <span className="font-semibold" style={{ color: 'var(--primary)' }}>{label}</span>
           </span>
         )}
       >
@@ -484,23 +564,17 @@ export default function Reports({ orgs, transactions, products, inventory, custo
           className="pill-select"
           style={{ padding: '8px 12px', fontSize: 13 }}
           value={orgScope}
-          onChange={e => setOrgScope(e.target.value)}
+          onChange={e => {
+            setOrgScope(e.target.value)
+            setPeriod(null)
+            setPeriodHistory([])
+          }}
           aria-label="Organization scope"
         >
           <option value="All">All Organizations</option>
           {orgs.map(o => <option key={o.id} value={o.name}>{o.name}</option>)}
         </select>
-        <PeriodPicker
-          value={pickerValue}
-          activeLabel={label}
-          hasTimeFilter={hasTimeFilter}
-          onChange={pickPeriod}
-          onResetPeriod={() => pickPeriod(null)}
-          txDates={txDates}
-          settings={settings}
-          openRequest={pickerOpenRequest}
-          onOpenHandled={() => setPickerOpenRequest(false)}
-        />
+        <PeriodPicker value={period} transactions={periodTransactions} settings={settings} onChange={pickPeriod} onReset={() => pickPeriod(null)} />
       </PageHeader>
 
       <div className="grid grid-cols-4 gap-3 mb-4 stagger">
@@ -536,7 +610,6 @@ export default function Reports({ orgs, transactions, products, inventory, custo
               icon="revenue"
               label="Net Sales"
               value={peso(summary.net_sales)}
-              featured
               compact
               trend={period ? salesChange.trend : `Gross ${peso(summary.grossSales)}`}
               up={period ? salesChange.up : true}
@@ -583,14 +656,7 @@ export default function Reports({ orgs, transactions, products, inventory, custo
                     ← Back
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="report-period-link"
-                  onClick={() => setPickerOpenRequest(true)}
-                  aria-label={`Open period picker for ${label}`}
-                >
-                  {label}
-                </button>
+                <span className="text-sm font-semibold" style={{ color: 'var(--primary)' }}>{label}</span>
               </div>
             </div>
             <nav className="report-breadcrumbs mb-4" aria-label="Reporting period breadcrumb">

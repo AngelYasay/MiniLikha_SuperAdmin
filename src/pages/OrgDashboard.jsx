@@ -1,6 +1,10 @@
+import { useEffect, useMemo, useState } from 'react'
 import { AreaChart, Area, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
-import { peso, pesoAxis, StatusBadge, ProductThumb, productImage, netSales, parseLocalDate } from '../utils.jsx'
-import { formatDate, useAppSettings } from '../settings.js'
+import { peso, pesoAxis, StatusBadge, ProductThumb, productImage, netSales } from '../utils.jsx'
+import { formatDate, resolveTimeZone, useAppSettings } from '../settings.js'
+import { getReportDateKey, getReportDateParts } from '../reporting.js'
+import { getDashboardPeriodBounds, getDashboardPeriodOptions, isWithinDashboardPeriodRange } from '../dashboardFilters.js'
+import { Icon } from '../ui.jsx'
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 // Each org gets its own palette, and each graph within it its own colors
@@ -14,18 +18,91 @@ const tip = { contentStyle: { borderRadius: 10, border: '1px solid var(--border)
 export default function OrgDashboard({ orgName, orgs, products, transactions, inventory, customers = [], setPage, setOrgDash, openProducts }) {
   const settings = useAppSettings()
   const org = orgs.find(o => o.name === orgName)
+  const timeZone = resolveTimeZone(settings?.timezone)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [dateMode, setDateMode] = useState('all')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
   const orgTx = transactions.filter(t => t.org === orgName)
+  const dateOptions = useMemo(
+    () => getDashboardPeriodOptions(orgTx, dateMode, timeZone),
+    [orgTx, dateMode, timeZone]
+  )
+  const changeDateMode = mode => {
+    setDateMode(mode)
+    if (mode === 'all') {
+      setDateFrom('')
+      setDateTo('')
+      return
+    }
+    const options = getDashboardPeriodOptions(orgTx, mode, timeZone)
+    setDateFrom(options[0]?.value || '')
+    setDateTo(options[options.length - 1]?.value || '')
+  }
+  const resetFilters = () => {
+    setDateMode('all')
+    setDateFrom('')
+    setDateTo('')
+  }
+  const hasDataFilters = dateMode !== 'all'
+  const filteredTx = orgTx.filter(t =>
+    isWithinDashboardPeriodRange(t.date, dateMode, dateFrom, dateTo, timeZone)
+  )
   const orgProducts = products.filter(p => p.org === orgName)
   const orgInv = inventory.filter(i => i.org === orgName)
   const lowStock = orgInv.filter(i => i.status !== 'Sufficient' && i.status !== 'In Stock')
-  // Last 6 months of sales from this org's real transactions
-  const dated = orgTx.map(t => ({ ...t, d: parseLocalDate(t.date) })).filter(t => t.d)
-  const latest = dated.length ? new Date(Math.max(...dated.map(t => t.d))) : new Date()
-  const trend = Array.from({ length: 6 }, (_, k) => {
-    const d = new Date(latest.getFullYear(), latest.getMonth() - 5 + k, 1)
-    const tx = dated.filter(t => t.d.getFullYear() === d.getFullYear() && t.d.getMonth() === d.getMonth())
-    return { month: MONTH_NAMES[d.getMonth()], sales: netSales(tx, orgs), orders: tx.length }
-  })
+  const dated = filteredTx.map(t => ({ ...t, parts: getReportDateParts(t.date, timeZone) })).filter(t => t.parts)
+  const latestParts = dated.reduce((latestDate, t) =>
+    !latestDate || getReportDateKey(t.parts) > getReportDateKey(latestDate) ? t.parts : latestDate, null)
+  const latest = latestParts ? new Date(latestParts.year, latestParts.month, latestParts.day) : new Date()
+  const makeTrendBucket = (year, month, day, label) => {
+    const tx = dated.filter(t =>
+      t.parts.year === year && t.parts.month === month && (day === null || t.parts.day === day)
+    )
+    return { month: label, sales: netSales(tx, orgs), orders: tx.length }
+  }
+  const monthBuckets = (startYear, startMonth, endYear, endMonth) => {
+    const buckets = []
+    let year = startYear
+    let month = startMonth
+    const showYear = startYear !== endYear
+    while (year * 12 + month <= endYear * 12 + endMonth) {
+      buckets.push(makeTrendBucket(year, month, null, showYear ? `${MONTH_NAMES[month]} ${year}` : MONTH_NAMES[month]))
+      month += 1
+      if (month === 12) { month = 0; year += 1 }
+    }
+    return buckets
+  }
+  let trend
+  if (dateMode === 'all') {
+    const start = new Date(latest.getFullYear(), latest.getMonth() - 5, 1)
+    trend = monthBuckets(start.getFullYear(), start.getMonth(), latest.getFullYear(), latest.getMonth())
+  } else if (dateFrom && dateTo) {
+    const { start } = getDashboardPeriodBounds(dateMode, dateFrom)
+    const { end } = getDashboardPeriodBounds(dateMode, dateTo)
+    if (dateMode === 'day') {
+      trend = []
+      const cursor = new Date(Date.UTC(start.year, start.month, start.day))
+      const finalDate = new Date(Date.UTC(end.year, end.month, end.day))
+      const showYear = start.year !== end.year
+      while (cursor <= finalDate) {
+        const year = cursor.getUTCFullYear()
+        const month = cursor.getUTCMonth()
+        const day = cursor.getUTCDate()
+        trend.push(makeTrendBucket(year, month, day, `${MONTH_NAMES[month]} ${day}${showYear ? `, ${year}` : ''}`))
+        cursor.setUTCDate(cursor.getUTCDate() + 1)
+      }
+    } else {
+      trend = monthBuckets(start.year, start.month, end.year, end.month)
+    }
+  } else {
+    trend = []
+  }
+  useEffect(() => {
+    setDateMode('all')
+    setDateFrom('')
+    setDateTo('')
+  }, [orgName])
   const defaultMinStock = parseInt(org?.threshold, 10)
   const fallbackMinStock = isNaN(defaultMinStock) ? 10 : defaultMinStock
   const usedStockLabels = new Set()
@@ -48,10 +125,11 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
       minStock: Number(p.minStock ?? fallbackMinStock),
     }
   })
-  const monthSales = trend[5].sales
-  const salesGrowth = trend[4].sales ? Math.round(((monthSales - trend[4].sales) / trend[4].sales) * 100) : 0
-  const totalOrders = orgTx.length
-  const newOrders = trend[5].orders
+  const monthSales = dateMode === 'all' ? trend[5]?.sales || 0 : netSales(filteredTx, orgs)
+  const previousSales = trend.length > 1 ? trend[trend.length - 2].sales : 0
+  const salesGrowth = previousSales ? Math.round(((trend[trend.length - 1].sales - previousSales) / previousSales) * 100) : 0
+  const totalOrders = filteredTx.length
+  const newOrders = dateMode === 'all' ? trend[5]?.orders || 0 : filteredTx.length
   const lowProducts = orgProducts.filter(p => p.status !== 'In Stock')
   const extraLowInv = lowStock.filter(i => i.source !== 'product')
   const lowAll = [...lowProducts.map(p => ({ id: 'p' + p.id, name: p.name, stock: p.stock, status: p.status, image: p.image })), ...extraLowInv.map(i => ({ id: 'i' + i.id, name: i.name, stock: i.stock, status: i.status, image: i.image }))].sort((a, b) => a.stock - b.stock)
@@ -64,7 +142,17 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
   const orgSeed = [...String(org?.id || orgName || '')].reduce((h, ch, idx) => h + ch.charCodeAt(0) * (idx + 1), 0)
   const featured = inStock.length ? inStock[(Math.floor(Date.now() / 86400000) + orgSeed) % inStock.length] : null
   const ofTheDay = { bead: 'Bead', crochet: 'Crochet', clay: 'Clay' }[org?.color] || 'Product'
-  const ranking = customers.filter(c => (c.orgs || []).includes(orgName)).sort((a, b) => b.total - a.total).slice(0, 5)
+  const ranking = dateMode === 'all'
+    ? customers.filter(c => (c.orgs || []).includes(orgName)).sort((a, b) => b.total - a.total).slice(0, 5)
+    : [...filteredTx.reduce((map, tx) => {
+        const key = String(tx.customerId || tx.customer || '').trim().toLowerCase()
+        if (!key) return map
+        const entry = map.get(key) || { id: key, name: tx.customer, total: 0, orders: 0 }
+        entry.orders += 1
+        if (tx.status === 'Success') entry.total += Number(tx.amount || 0)
+        map.set(key, entry)
+        return map
+      }, new Map()).values()].sort((a, b) => b.total - a.total).slice(0, 5)
   const pal = PALETTES[org?.color] || PALETTES.bead
   const color = org?.color === 'bead' ? '#e63976' : org?.color === 'crochet' ? '#22c55e' : '#3b82f6'
 
@@ -95,8 +183,8 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
 
       <div key={orgName + "-stats"} className="grid grid-cols-4 gap-4 mb-5 stagger page-enter">
         {[
-          { label: 'MONTHLY SALES', value: peso(monthSales), sub: `${salesGrowth >= 0 ? '▲' : '▼'} ${Math.abs(salesGrowth)}% vs last month`, up: salesGrowth >= 0 },
-          { label: 'TOTAL ORDERS', value: totalOrders.toLocaleString(), sub: `+${newOrders} orders this month`, up: true },
+          { label: dateMode === 'all' ? 'MONTHLY SALES' : 'SALES IN PERIOD', value: peso(monthSales), sub: `${salesGrowth >= 0 ? '▲' : '▼'} ${Math.abs(salesGrowth)}% ${dateMode === 'all' ? 'vs last month' : 'vs previous period'}`, up: salesGrowth >= 0 },
+          { label: 'TOTAL ORDERS', value: totalOrders.toLocaleString(), sub: dateMode === 'all' ? `+${newOrders} orders this month` : `${newOrders} orders in period`, up: true },
           { label: 'TOTAL PRODUCTS', go: () => openProducts(orgName), value: orgProducts.length, sub: `${orgProducts.filter(p => p.status === 'In Stock').length} in stock` },
           { label: 'LOW STOCK ALERTS', value: lowAll.length, sub: 'items need reorder', down: lowAll.length > 0 },
         ].map(s => (
@@ -108,11 +196,73 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
         ))}
       </div>
 
+      <div className="flex justify-end mb-3">
+        <button
+          type="button"
+          className="btn-ghost flex items-center gap-2"
+          style={{ height: 40, border: '1px solid var(--border)', background: 'var(--surface)' }}
+          onClick={() => setFiltersOpen(open => !open)}
+          aria-expanded={filtersOpen}
+          aria-controls="organization-dashboard-filters"
+        >
+          <Icon name="filter" size={16} color="var(--primary)" /> Filters{hasDataFilters ? ' (1)' : ''}
+        </button>
+      </div>
+      {filtersOpen && (
+        <div id="organization-dashboard-filters" className="card grid grid-cols-1 md:grid-cols-3 gap-3 mb-5" aria-label="Organization dashboard filters">
+          <label className="text-xs font-semibold">
+            Date interval
+            <select className="mt-1" value={dateMode} onChange={event => changeDateMode(event.target.value)} aria-label="Date interval">
+              <option value="all">All time</option>
+              <option value="year">Year</option>
+              <option value="quarter">Quarter</option>
+              <option value="month">Month</option>
+              <option value="day">Day</option>
+            </select>
+          </label>
+          <label className="text-xs font-semibold">
+            From
+            <select
+              className="mt-1"
+              value={dateFrom}
+              disabled={dateMode === 'all'}
+              onChange={event => {
+                setDateFrom(event.target.value)
+                if (dateTo && event.target.value > dateTo) setDateTo(event.target.value)
+              }}
+              aria-label="Start date"
+            >
+              <option value="">Select start</option>
+              {dateOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-semibold">
+            To
+            <select
+              className="mt-1"
+              value={dateTo}
+              disabled={dateMode === 'all'}
+              onChange={event => {
+                setDateTo(event.target.value)
+                if (dateFrom && event.target.value < dateFrom) setDateFrom(event.target.value)
+              }}
+              aria-label="End date"
+            >
+              <option value="">Select end</option>
+              {dateOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <div className="flex justify-end md:col-span-3">
+            <button type="button" className="btn-ghost" onClick={resetFilters} disabled={!hasDataFilters}>Reset filters</button>
+          </div>
+        </div>
+      )}
+
       <div key={orgName + '-charts'} className="grid gap-4 mb-4 page-enter">
         <div className="card">
           <div className="flex justify-between items-center mb-2">
             <div className="font-semibold text-sm">Monthly Sales Trend</div>
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Last 6 months</span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>{dateMode === 'all' ? 'Last 6 months' : `${dateFrom} to ${dateTo}`}</span>
           </div>
           <ResponsiveContainer width="100%" height={220}>
             <AreaChart data={trend} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
@@ -213,7 +363,7 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
           <table>
             <thead><tr><th>SALES ID</th><th>PRODUCT</th><th>CUSTOMER</th><th>AMOUNT</th><th>STATUS</th></tr></thead>
             <tbody>
-              {orgTx.slice(0, 5).map(t => (
+              {filteredTx.slice(0, 5).map(t => (
                 <tr key={t.id}>
                   <td className="text-xs font-mono">{t.id}</td>
                   <td><div className="flex items-center gap-2"><ProductThumb src={productImage(products, t.product, t.org)} name={t.product} size={32} /><span className="text-xs font-medium">{t.product}</span></div></td>
@@ -222,7 +372,7 @@ export default function OrgDashboard({ orgName, orgs, products, transactions, in
                   <td><StatusBadge s={t.status} /></td>
                 </tr>
               ))}
-              {orgTx.length === 0 && <tr><td colSpan={5} style={{ textAlign: 'center', padding: 16, color: 'var(--text-muted)', fontSize: 13 }}>No orders yet.</td></tr>}
+              {filteredTx.length === 0 && <tr><td colSpan={5} style={{ textAlign: 'center', padding: 16, color: 'var(--text-muted)', fontSize: 13 }}>{hasDataFilters ? 'No orders in this date range.' : 'No orders yet.'}</td></tr>}
             </tbody>
           </table>
         </div>

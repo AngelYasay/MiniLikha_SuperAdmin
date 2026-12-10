@@ -356,7 +356,7 @@ main.app-main { min-width: 0; }
 main.app-main > .page-enter { min-width: 0; max-width: 100%; }
 .modal-overlay { padding: 16px; }
 .modal-overlay > .card { max-width: 100%; max-height: 92vh; overflow-y: auto; }
-.topbar-dropdown, .period-popover { max-width: calc(100vw - 24px); }
+.topbar-dropdown { max-width: calc(100vw - 24px); }
 .card:has(table) { overflow-x: auto; }
 .card table { width: 100%; min-width: max-content; }
 .card th { white-space: nowrap; }
@@ -373,7 +373,6 @@ main.app-main > .page-enter { min-width: 0; max-width: 100%; }
 }
 @media (max-width: 639px) {
   .reports-export-grid { grid-template-columns: minmax(0, 1fr) !important; }
-  .period-popover { left: 0; right: auto; }
 }
 
 @media (max-width: 960px) {
