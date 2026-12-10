@@ -50,6 +50,16 @@ export const transactionsApi = {
   remove: (id) => apiFetch(`/transactions/${id}`, { method: 'DELETE' }),
 }
 
+export const reportsApi = {
+  transactions: ({ from, to, orgId }) => {
+    const params = new URLSearchParams()
+    if (from) params.set('from', from)
+    if (to) params.set('to', to)
+    if (orgId) params.set('orgId', orgId)
+    return apiFetch(`/reports/transactions?${params.toString()}`)
+  },
+}
+
 export const staffApi = {
   list: () => apiFetch('/staff'),
   create: (body) => apiFetch('/staff', { method: 'POST', body }),

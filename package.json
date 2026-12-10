@@ -15,6 +15,7 @@
     "preview": "vite preview",
     "db:setup": "node server/scripts/dbSetup.js",
     "db:verify": "node server/scripts/dbVerify.js",
+    "test:reports": "node --test tests/reports-periods.test.js",
     "test:sync": "node server/scripts/testTwoWaySync.js",
     "test:multidb": "node server/scripts/testMultiDbSync.js"
   },

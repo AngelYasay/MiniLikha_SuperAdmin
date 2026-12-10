@@ -2,6 +2,46 @@ import { ensureSupabase, fetchAllRows } from '../lib/supabase.js'
 import { getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
 import { mapInventory, mapOrg, mapProduct, mapTransaction } from '../utils/mappers.js'
 
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+export async function getReportTransactions(req, res, next) {
+  try {
+    const sb = ensureSupabase()
+    const { from, to, orgId } = req.query
+    if ((from && !validDate(from)) || (to && !validDate(to))) {
+      return res.status(400).json({ error: 'Date filters must use YYYY-MM-DD.' })
+    }
+    if (from && to && from >= to) {
+      return res.status(400).json({ error: '`to` must be later than `from`; the end date is exclusive.' })
+    }
+
+    const allowed = !isSuperAdmin(req.user) ? [...getUserOrgIds(req.user)] : null
+    if (allowed && allowed.length === 0) return res.json({ transactions: [] })
+    const data = await fetchAllRows(() => {
+      let query = sb
+        .from('transactions')
+        .select('*, transaction_items(*)')
+        .order('tx_date', { ascending: false })
+        .order('created_at', { ascending: false })
+      if (allowed) query = query.in('org_id', allowed)
+      if (orgId) {
+        if (allowed && !allowed.includes(String(orgId))) return query.eq('org_id', '__unauthorized_org__')
+        query = query.eq('org_id', orgId)
+      }
+      if (from) query = query.gte('tx_date', from)
+      if (to) query = query.lt('tx_date', to)
+      return query
+    })
+    res.json({ transactions: data.map(row => mapTransaction(row, row.transaction_items || [])) })
+  } catch (err) {
+    next(err)
+  }
+}
+
 export async function getReportsSummary(req, res, next) {
   try {
     const sb = ensureSupabase()

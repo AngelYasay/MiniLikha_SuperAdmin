@@ -241,6 +241,17 @@ main.app-main {
 .report-action-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 14px; text-align: left;
   border: 1px solid color-mix(in srgb, var(--border) 60%, white); background: var(--surface); transition: all 0.15s; }
 .report-action-card:hover { border-color: var(--primary); }
+.report-period-link, .report-date-link { color: var(--primary); cursor: pointer; font-weight: 600; }
+.report-period-link:hover, .report-date-link:hover { color: var(--primary-dark); text-decoration: underline; }
+.report-breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.report-sales-chart { display: grid; align-items: end; gap: 6px; height: 236px; padding: 8px 0 0; }
+.report-drill-bar { display: flex; min-width: 0; height: 100%; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; border: 0; border-radius: 9px; padding: 5px 2px; background: transparent; color: var(--text); cursor: pointer; }
+.report-drill-bar:hover, .report-drill-bar:focus-visible { background: var(--primary-light); outline: 2px solid var(--primary); outline-offset: -2px; }
+.report-drill-bar-value { max-width: 100%; overflow: hidden; color: var(--text-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.report-drill-bar-track { display: flex; width: min(22px, 70%); height: 150px; align-items: flex-end; overflow: hidden; border-radius: 7px; background: var(--track); }
+.report-drill-bar-fill { display: block; width: 100%; min-height: 3px; border-radius: 7px; background: var(--primary); transition: height 180ms ease, background 180ms ease; }
+.report-drill-bar:hover .report-drill-bar-fill, .report-drill-bar:focus-visible .report-drill-bar-fill { background: var(--primary-dark); }
+.report-drill-bar-label { color: var(--text-muted); font-size: 10px; white-space: nowrap; }
 
 .staff-card { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .staff-card:hover { transform: translateY(-3px); box-shadow: var(--shadow); }

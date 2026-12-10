@@ -5,11 +5,20 @@ import {
   RadialBar,
   PolarAngleAxis,
 } from 'recharts'
-import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, netSales, parseLocalDate, productImage } from '../utils.jsx'
+import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, netSales, productImage } from '../utils.jsx'
 import ReportPreview, { buildReport } from '../ReportPreview.jsx'
 import { ORG_HEX } from './OrgSection.jsx'
 import { PageHeader, CardHead, Icon, KpiCard, Segmented } from '../ui.jsx'
-import { formatDate, useAppSettings } from '../settings.js'
+import { reportsApi } from '../api/resources.js'
+import { formatDate, resolveTimeZone, useAppSettings } from '../settings.js'
+import {
+  buildSalesBuckets,
+  getPreviousReportPeriod,
+  getReportDateKey,
+  getReportDateParts,
+  getReportPeriodRange,
+  isTransactionInPeriod,
+} from '../reporting.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -18,33 +27,36 @@ const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 const MODES = [['day', 'Daily'], ['month', 'Monthly'], ['quarter', 'Quarterly'], ['year', 'Yearly']]
 const MODE_LABELS = { day: 'Day', month: 'Month', quarter: 'Quarter', year: 'Year' }
 
-function formatPeriodLabel(period) {
+function dateParts(value, settings) {
+  return getReportDateParts(value, resolveTimeZone(settings?.timezone))
+}
+
+const dateKey = getReportDateKey
+
+function formatReportDate(value, settings) {
+  const parts = dateParts(value, settings)
+  return parts ? formatDate(`${dateKey(parts)}T12:00:00Z`, settings) : formatDate(value, settings)
+}
+
+function formatPeriodLabel(period, settings) {
   if (!period) return 'All Time'
-  if (period.mode === 'day') return `${MONTHS[period.month]} ${period.day}, ${period.year}`
+  if (period.mode === 'day') return formatReportDate(dateKey(period), settings)
   if (period.mode === 'month') return `${FULL_MONTHS[period.month]} ${period.year}`
   if (period.mode === 'quarter') return `Q${Math.floor(period.month / 3) + 1} ${period.year}`
   return `${period.year}`
 }
 
-function isTxInPeriod(tx, period) {
-  if (!period) return true
-  const d = parseLocalDate(tx.date)
-  if (!d) return false
-  if (d.getFullYear() !== period.year) return false
-  if (period.mode === 'year') return true
-  if (period.mode === 'quarter') {
-    return Math.floor(d.getMonth() / 3) === Math.floor(period.month / 3)
-  }
-  if (d.getMonth() !== period.month) return false
-  return period.mode === 'month' || d.getDate() === period.day
+function isTxInPeriod(tx, period, settings) {
+  return isTransactionInPeriod(tx, period, resolveTimeZone(settings?.timezone))
 }
 
-function PeriodPicker({ value, activeLabel, hasTimeFilter, onChange, onResetPeriod, txDates }) {
+function PeriodPicker({ value, activeLabel, hasTimeFilter, onChange, onResetPeriod, txDates, settings, openRequest, onOpenHandled }) {
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState(value.mode)
   const [cursor, setCursor] = useState({ year: value.year, month: value.month })
   const ref = useRef(null)
-  const now = new Date()
+  const nowParts = dateParts(new Date(), settings)
+  const now = new Date(nowParts.year, nowParts.month, nowParts.day, 12)
   const days = new Set(txDates.map(d => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`))
   const months = new Set(txDates.map(monthKey))
   const quarters = new Set(txDates.map(d => `${d.getFullYear()}-${Math.floor(d.getMonth() / 3)}`))
@@ -57,6 +69,12 @@ function PeriodPicker({ value, activeLabel, hasTimeFilter, onChange, onResetPeri
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
   }, [open])
+
+  useEffect(() => {
+    if (!openRequest) return
+    setOpen(true)
+    onOpenHandled()
+  }, [openRequest, onOpenHandled])
 
   const pick = (p) => { onChange({ ...p, mode }); setOpen(false) }
   const step = (n) => {
@@ -192,12 +210,24 @@ export default function Reports({ orgs, transactions, products, inventory, custo
   const [orgScope, setOrgScope] = useState('All')
   const [period, setPeriod] = useState(null)
   const [previewTitle, setPreviewTitle] = useState(null)
+  const [periodHistory, setPeriodHistory] = useState([])
+  const [serverTransactions, setServerTransactions] = useState(null)
+  const [comparisonTx, setComparisonTx] = useState([])
+  const [reportLoading, setReportLoading] = useState(false)
+  const [pickerOpenRequest, setPickerOpenRequest] = useState(false)
+  const requestId = useRef(0)
 
-  const txDates = useMemo(() => transactions.map(t => parseLocalDate(t.date)).filter(Boolean), [transactions])
-  const latest = useMemo(
-    () => (txDates.length ? new Date(Math.max(...txDates.map(d => d.getTime()))) : new Date()),
-    [txDates]
-  )
+  const txDates = useMemo(() => transactions
+    .map(t => dateParts(t.date, settings))
+    .filter(Boolean)
+    .map(d => new Date(d.year, d.month, d.day, 12)), [transactions, settings])
+  const latest = useMemo(() => {
+    if (!txDates.length) {
+      const current = dateParts(new Date(), settings)
+      return new Date(current.year, current.month, current.day, 12)
+    }
+    return new Date(Math.max(...txDates.map(date => date.getTime())))
+  }, [txDates, settings])
 
   const pickerValue = period || {
     mode: 'month',
@@ -206,25 +236,75 @@ export default function Reports({ orgs, transactions, products, inventory, custo
     day: latest.getDate(),
   }
   const hasTimeFilter = Boolean(period)
-  const label = formatPeriodLabel(period)
+  const label = formatPeriodLabel(period, settings)
   const scopeName = orgScope === 'All' ? 'All Organizations' : orgScope
+
+  useEffect(() => {
+    if (!period) {
+      setServerTransactions(null)
+      setComparisonTx([])
+      setReportLoading(false)
+      return undefined
+    }
+    const request = ++requestId.current
+    const range = getReportPeriodRange(period)
+    const previousRange = getReportPeriodRange(getPreviousReportPeriod(period))
+    const orgId = orgScope === 'All' ? null : orgs.find(org => org.name === orgScope)?.id
+    setReportLoading(true)
+    Promise.all([
+      reportsApi.transactions({ ...range, orgId }),
+      reportsApi.transactions({ ...previousRange, orgId }),
+    ])
+      .then(([current, previous]) => {
+        if (request !== requestId.current) return
+        setServerTransactions(current.transactions || [])
+        setComparisonTx(previous.transactions || [])
+      })
+      .catch(error => {
+        if (request !== requestId.current) return
+        setServerTransactions([])
+        setComparisonTx([])
+        toast({ msg: error.message || 'Failed to load orders for this reporting period.', type: 'error' })
+      })
+      .finally(() => {
+        if (request === requestId.current) setReportLoading(false)
+      })
+    return () => {
+      if (request === requestId.current) requestId.current += 1
+    }
+  }, [period, orgScope, orgs, toast])
+
+  const pickPeriod = (next) => {
+    setPeriod(next)
+    setPeriodHistory([])
+  }
+  const drillPeriod = (next) => {
+    setPeriodHistory(history => [...history, period])
+    setPeriod(next)
+  }
+  const goBack = () => {
+    if (!periodHistory.length) return
+    setPeriod(periodHistory[periodHistory.length - 1])
+    setPeriodHistory(history => history.slice(0, -1))
+  }
 
   const scopedOrgs = useMemo(
     () => (orgScope === 'All' ? orgs : orgs.filter(o => o.name === orgScope)),
     [orgs, orgScope]
   )
 
+  const reportTransactions = serverTransactions === null ? transactions : serverTransactions
   const filteredTx = useMemo(
-    () => transactions.filter(t => (orgScope === 'All' || t.org === orgScope) && isTxInPeriod(t, period)),
-    [transactions, orgScope, period]
+    () => reportTransactions.filter(t => (orgScope === 'All' || t.org === orgScope) && isTxInPeriod(t, period, settings)),
+    [reportTransactions, orgScope, period, settings]
   )
 
-  const summary = useMemo(() => {
-    const paidTx = filteredTx.filter(t => t.status === 'Success')
+  const summarize = (rows) => {
+    const paidTx = rows.filter(t => t.status === 'Success')
     const grossSales = paidTx.reduce((s, t) => s + Number(t.amount || 0), 0)
-    const netSalesTotal = Math.round(netSales(filteredTx, orgs) * 100) / 100
-    const totalOrders = filteredTx.length
-    const totalUnits = filteredTx
+    const netSalesTotal = Math.round(netSales(rows, orgs) * 100) / 100
+    const totalOrders = rows.length
+    const totalUnits = rows
       .filter(t => t.status !== 'Failed')
       .reduce((s, t) => s + Number(t.items || 0), 0)
     const avgOrder = paidTx.length ? Math.round((netSalesTotal / paidTx.length) * 100) / 100 : 0
@@ -235,41 +315,22 @@ export default function Reports({ orgs, transactions, products, inventory, custo
       units: totalUnits,
       avg_order: avgOrder,
     }
-  }, [filteredTx, orgs])
+  }
 
-  const useDailyBuckets = period?.mode === 'month' || period?.mode === 'day'
-  const chartSeries = useMemo(() => {
-    const buckets = new Map()
-    for (const tx of filteredTx) {
-      const d = parseLocalDate(tx.date)
-      if (!d) continue
-      const y = d.getFullYear()
-      const m = String(d.getMonth() + 1).padStart(2, '0')
-      const day = String(d.getDate()).padStart(2, '0')
-      const key = useDailyBuckets ? `${y}-${m}-${day}` : `${y}-${m}`
-      const bucketLabel = useDailyBuckets
-        ? `${MONTHS[d.getMonth()]} ${d.getDate()}`
-        : `${MONTHS[d.getMonth()]} ${y}`
-      if (!buckets.has(key)) {
-        buckets.set(key, { key, label: bucketLabel, txs: [], orders: 0, units: 0 })
-      }
-      const b = buckets.get(key)
-      b.txs.push(tx)
-      b.orders += 1
-      if (tx.status !== 'Failed') {
-        b.units += Number(tx.items || 0)
-      }
-    }
-    return [...buckets.values()]
-      .sort((a, b) => a.key.localeCompare(b.key))
-      .map(b => ({
-        key: b.key,
-        label: b.label,
-        net_sales: Math.round(netSales(b.txs, orgs) * 100) / 100,
-        orders: b.orders,
-        units: b.units,
-      }))
-  }, [filteredTx, useDailyBuckets, orgs])
+  const summary = useMemo(() => summarize(filteredTx), [filteredTx, orgs])
+  const previousSummary = useMemo(() => summarize(comparisonTx), [comparisonTx, orgs])
+  const comparisonLabel = period ? `vs previous ${MODE_LABELS[period.mode].toLowerCase()}` : 'All time'
+  const compareValue = (current, previous) => ({
+    up: current >= previous,
+    trend: previous === 0
+      ? (current === 0 ? '0%' : 'New')
+      : `${Math.round(((current - previous) / Math.abs(previous)) * 100)}%`,
+  })
+
+  const chartSeries = useMemo(
+    () => buildSalesBuckets(filteredTx, period, resolveTimeZone(settings?.timezone), orgs, netSales),
+    [filteredTx, period, orgs, settings]
+  )
 
   const orgUnits = useMemo(() => scopedOrgs.map(o => ({
     name: o.name,
@@ -306,16 +367,83 @@ export default function Reports({ orgs, transactions, products, inventory, custo
   }, [filteredTx])
   const maxBuyers = Math.max(1, ...buyers.map(b => b.count))
 
+  const breadcrumbs = useMemo(() => {
+    if (!period) return [{ label: 'All time', period: null }]
+    const crumbs = [
+      { label: String(period.year), period: { mode: 'year', year: period.year, month: 0, day: 1 } },
+    ]
+    if (period.mode === 'quarter' || period.mode === 'month' || period.mode === 'day') {
+      const quarterMonth = Math.floor(period.month / 3) * 3
+      crumbs.push({
+        label: `Q${Math.floor(period.month / 3) + 1}`,
+        period: { mode: 'quarter', year: period.year, month: quarterMonth, day: 1 },
+      })
+    }
+    if (period.mode === 'month' || period.mode === 'day') {
+      crumbs.push({
+        label: FULL_MONTHS[period.month],
+        period: { mode: 'month', year: period.year, month: period.month, day: 1 },
+      })
+    }
+    if (period.mode === 'day') {
+      crumbs.push({
+        label: formatReportDate(dateKey(period), settings),
+        period: { mode: 'day', year: period.year, month: period.month, day: period.day },
+      })
+    }
+    return crumbs
+  }, [period, settings])
+
+  const selectBreadcrumb = (index) => {
+    setPeriod(breadcrumbs[index].period)
+    setPeriodHistory(breadcrumbs.slice(0, index).map(crumb => crumb.period))
+  }
+
+  const drillChartPeriod = (bucket) => {
+    if (!period) {
+      drillPeriod({ mode: 'year', year: bucket.year, month: 0, day: 1 })
+    } else if (period.mode === 'year') {
+      drillPeriod({ mode: 'quarter', year: bucket.year, month: Math.floor(bucket.month / 3) * 3, day: 1 })
+    } else if (period.mode === 'quarter') {
+      drillPeriod({ mode: 'month', year: bucket.year, month: bucket.month, day: 1 })
+    } else if (period.mode === 'month') {
+      drillPeriod({ mode: 'day', year: bucket.year, month: bucket.month, day: bucket.day })
+    }
+  }
+
+  const maxSales = Math.max(1, ...chartSeries.map(item => item.net_sales))
+
   const preview = useMemo(() => {
     if (!previewTitle) return null
+    const customerOrders = new Map()
+    for (const tx of filteredTx) {
+      const key = String(tx.customer || '').trim().toLowerCase()
+      if (!key) continue
+      const orders = customerOrders.get(key) || []
+      orders.push(tx)
+      customerOrders.set(key, orders)
+    }
+    const periodCustomers = customers
+      .filter(customer => orgScope === 'All' || (customer.orgs || []).includes(orgScope))
+      .filter(customer => customerOrders.has(String(customer.name || '').trim().toLowerCase()))
+      .map(customer => {
+        const orders = customerOrders.get(String(customer.name || '').trim().toLowerCase())
+        const successful = orders.filter(tx => tx.status === 'Success')
+        const last = orders.map(tx => dateParts(tx.date, settings)).filter(Boolean)
+          .sort((a, b) => dateKey(b).localeCompare(dateKey(a)))[0]
+        return {
+          ...customer,
+          orders: orders.length,
+          total: successful.reduce((sum, tx) => sum + Number(tx.amount || 0), 0),
+          last: last ? dateKey(last) : customer.last,
+        }
+      })
     const baseData = {
       orgs: scopedOrgs,
       transactions: filteredTx,
       products: orgScope === 'All' ? products : products.filter(p => p.org === orgScope),
       inventory: orgScope === 'All' ? inventory : inventory.filter(i => i.org === orgScope),
-      customers: orgScope === 'All'
-        ? customers
-        : customers.filter(c => (c.orgs || []).includes(orgScope)),
+      customers: periodCustomers,
     }
     const built = buildReport(previewTitle, scopeName, baseData)
     return {
@@ -324,17 +452,33 @@ export default function Reports({ orgs, transactions, products, inventory, custo
       period: label,
       ...built,
     }
-  }, [previewTitle, scopedOrgs, filteredTx, orgScope, products, inventory, customers, scopeName, label])
+  }, [previewTitle, scopedOrgs, filteredTx, orgScope, products, inventory, customers, scopeName, label, settings])
 
   const imgFor = (t) => productImage(products, t.product, t.org)
-  const displayRecentOrders = filteredTx.slice(0, 25)
+  const displayRecentOrders = period?.mode === 'day' ? filteredTx : filteredTx.slice(0, 25)
+  const salesChange = compareValue(summary.net_sales, previousSummary.net_sales)
+  const ordersChange = compareValue(summary.orders, previousSummary.orders)
+  const unitsChange = compareValue(summary.units, previousSummary.units)
+  const averageChange = compareValue(summary.avg_order, previousSummary.avg_order)
 
   return (
     <div>
       <PageHeader
         eyebrow="Business Intelligence"
         title="Sales Report & Analytics"
-        sub={`Sales, inventory, and customer overview for ${scopeName} · ${label}`}
+        sub={(
+          <span>
+            Sales, inventory, and customer overview for {scopeName} ·{' '}
+            <button
+              type="button"
+              className="report-period-link"
+              aria-label={`Choose reporting period; current period is ${label}`}
+              onClick={() => setPickerOpenRequest(true)}
+            >
+              {label}
+            </button>
+          </span>
+        )}
       >
         <select
           className="pill-select"
@@ -350,9 +494,12 @@ export default function Reports({ orgs, transactions, products, inventory, custo
           value={pickerValue}
           activeLabel={label}
           hasTimeFilter={hasTimeFilter}
-          onChange={setPeriod}
-          onResetPeriod={() => setPeriod(null)}
+          onChange={pickPeriod}
+          onResetPeriod={() => pickPeriod(null)}
           txDates={txDates}
+          settings={settings}
+          openRequest={pickerOpenRequest}
+          onOpenHandled={() => setPickerOpenRequest(false)}
         />
       </PageHeader>
 
@@ -391,33 +538,122 @@ export default function Reports({ orgs, transactions, products, inventory, custo
               value={peso(summary.net_sales)}
               featured
               compact
-              trend={`Gross ${peso(summary.grossSales)}`}
-              note="After org tax"
+              trend={period ? salesChange.trend : `Gross ${peso(summary.grossSales)}`}
+              up={period ? salesChange.up : true}
+              note={period ? comparisonLabel : 'After org tax'}
             />
             <KpiCard
               icon="orders"
               label="Orders"
               value={summary.orders.toLocaleString('en-PH')}
               compact
-              trend={label}
-              note="Total transactions"
+              trend={period ? ordersChange.trend : 'All time'}
+              up={period ? ordersChange.up : true}
+              note={period ? comparisonLabel : 'Total transactions'}
             />
             <KpiCard
               icon="box"
               label="Units Sold"
               value={summary.units.toLocaleString('en-PH')}
               compact
-              trend={`${chartSeries.length} periods`}
-              note="Total quantity"
+              trend={period ? unitsChange.trend : `${chartSeries.length} periods`}
+              up={period ? unitsChange.up : true}
+              note={period ? comparisonLabel : 'Total quantity'}
             />
             <KpiCard
               icon="trend"
               label="Avg Order Value"
               value={peso(summary.avg_order)}
               compact
-              trend="Net Sales"
-              note="Per successful order"
+              trend={period ? averageChange.trend : 'Net Sales'}
+              up={period ? averageChange.up : true}
+              note={period ? comparisonLabel : 'Per successful order'}
             />
+          </div>
+
+          <div className="card mb-4">
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div>
+                <div className="card-title">Sales Overview</div>
+                <div className="card-sub">{label} · Net sales by {period?.mode === 'month' ? 'day' : period?.mode === 'year' || period?.mode === 'quarter' ? 'month' : 'year'}</div>
+              </div>
+              <div className="flex items-center gap-2">
+                {periodHistory.length > 0 && (
+                  <button type="button" className="btn-ghost" onClick={goBack} aria-label="Go back to the previous reporting period">
+                    ← Back
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="report-period-link"
+                  onClick={() => setPickerOpenRequest(true)}
+                  aria-label={`Open period picker for ${label}`}
+                >
+                  {label}
+                </button>
+              </div>
+            </div>
+            <nav className="report-breadcrumbs mb-4" aria-label="Reporting period breadcrumb">
+              {breadcrumbs.map((crumb, index) => (
+                <span key={`${crumb.label}-${index}`} className="inline-flex items-center gap-2">
+                  {index > 0 && <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>›</span>}
+                  <button
+                    type="button"
+                    className="report-period-link"
+                    onClick={() => selectBreadcrumb(index)}
+                    aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined}
+                    aria-label={`Show ${crumb.label}`}
+                  >
+                    {crumb.label}
+                  </button>
+                </span>
+              ))}
+            </nav>
+            {reportLoading ? (
+              <div className="text-sm py-12 text-center" style={{ color: 'var(--text-muted)' }}>Loading reporting period…</div>
+            ) : period?.mode === 'day' ? (
+              <div className="text-sm py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                Showing all {filteredTx.length} orders for {label} below.
+              </div>
+            ) : chartSeries.length ? (
+              <div style={{ overflowX: 'auto' }}>
+                <div
+                  className="report-sales-chart"
+                  style={{
+                    minWidth: `${Math.max(100, chartSeries.length * 38)}px`,
+                    gridTemplateColumns: `repeat(${chartSeries.length}, minmax(30px, 1fr))`,
+                  }}
+                >
+                  {chartSeries.map(item => {
+                    const targetLabel = !period
+                      ? `${item.year}`
+                      : period.mode === 'year'
+                        ? `Q${Math.floor(item.month / 3) + 1} ${item.year}`
+                        : period.mode === 'quarter'
+                          ? `${FULL_MONTHS[item.month]} ${item.year}`
+                          : formatReportDate(dateKey(item), settings)
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        className="report-drill-bar"
+                        onClick={() => drillChartPeriod(item)}
+                        aria-label={`Drill into ${targetLabel}: ${item.orders} orders, ${peso(item.net_sales)} net sales`}
+                        title={`${targetLabel}: ${item.orders} orders · ${peso(item.net_sales)}`}
+                      >
+                        <span className="report-drill-bar-value">{item.net_sales ? peso(item.net_sales) : '—'}</span>
+                        <span className="report-drill-bar-track">
+                          <span className="report-drill-bar-fill" style={{ height: `${Math.max(3, (item.net_sales / maxSales) * 100)}%` }} />
+                        </span>
+                        <span className="report-drill-bar-label">{item.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="text-sm py-12 text-center" style={{ color: 'var(--text-muted)' }}>No sales for this period.</div>
+            )}
           </div>
 
           <div className="card mb-4" style={{ overflow: 'visible' }}>
@@ -443,7 +679,20 @@ export default function Reports({ orgs, transactions, products, inventory, custo
                         </div>
                       </td>
                       <td><OrgBadge name={t.org} /></td>
-                      <td className="text-xs whitespace-nowrap">{formatDate(t.date, settings)}</td>
+                      <td className="text-xs whitespace-nowrap">
+                        <button
+                          type="button"
+                          className="report-date-link"
+                          onClick={() => {
+                            const parts = dateParts(t.date, settings)
+                            if (parts) drillPeriod({ mode: 'day', ...parts })
+                          }}
+                          aria-label={`Drill into orders from ${formatReportDate(t.date, settings)}`}
+                          title={`Show orders from ${formatReportDate(t.date, settings)}`}
+                        >
+                          {formatReportDate(t.date, settings)}
+                        </button>
+                      </td>
                       <td className="font-semibold">{peso(t.amount)}</td>
                       <td><StatusBadge s={t.status} /></td>
                     </tr>

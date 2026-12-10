@@ -101,7 +101,7 @@ export function startSupabaseRealtime() {
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           console.log('[realtime] Subscribed to Supabase postgres_changes for MiniLikha_SuperAdmin public schema')
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           console.warn(`[realtime] Central channel status ${status} — scheduling reconnect`)
           scheduleReconnect()
         }
@@ -124,7 +124,7 @@ export function startSupabaseRealtime() {
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           console.log(`[realtime] Subscribed to Supabase postgres_changes for org DB: ${cfg.orgName}`)
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           console.warn(`[realtime] Org channel (${cfg.orgName}) status ${status} — scheduling reconnect`)
           scheduleReconnect()
         }

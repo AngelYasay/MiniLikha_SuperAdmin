@@ -11,7 +11,7 @@ export async function listCustomers(req, res, next) {
     if (allowed && allowed.length === 0) return res.json({ customers: [] })
     const filterOrgId = req.query?.orgId ? String(req.query.orgId).trim() : null
     const data = await fetchAllRows(() => {
-      let q = sb.from('customers').select('*').order('created_at', { ascending: false })
+      let q = sb.from('customers').select('*').eq('is_deleted', false).order('created_at', { ascending: false })
       if (allowed) q = q.overlaps('org_ids', allowed)
       if (filterOrgId) q = q.contains('org_ids', [filterOrgId])
       return q

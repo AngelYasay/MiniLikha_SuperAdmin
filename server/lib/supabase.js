@@ -22,8 +22,8 @@ function applyParsedEnv(filePath, override = false) {
 }
 
 export function loadEnvFiles(override = false) {
-  applyParsedEnv(rootEnvPath, override)
   applyParsedEnv(serverEnvPath, override)
+  applyParsedEnv(rootEnvPath, false)
 }
 
 loadEnvFiles(false)

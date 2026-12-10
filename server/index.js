@@ -29,6 +29,13 @@ import { runStartupCheck } from './lib/startupCheck.js'
 import { addSseClient, setOrgRealtimeHandler, startSupabaseRealtime } from './lib/realtime.js'
 import { startCodeAndDbAutoSync } from './lib/autoSync.js'
 import { ensureOrgRealtimePublications, scheduleOrgPull, startBackgroundOrgSyncJob, syncAllOrganizations } from './lib/orgSync.js'
+import {
+  ensurePersonRealtimePublications,
+  handlePersonRealtimeChange,
+  isPersonSyncTable,
+  startPersonSyncScheduler,
+  syncAllPeople,
+} from './lib/personSync.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const distDir = path.resolve(__dirname, '../dist')
@@ -186,16 +193,31 @@ async function boot() {
 
   try {
     await runStartupCheck()
-    setOrgRealtimeHandler((dbKey) => scheduleOrgPull(dbKey, 'realtime'))
+    setOrgRealtimeHandler((dbKey, payload) => {
+      if (isPersonSyncTable(dbKey, payload.table)) {
+        handlePersonRealtimeChange(dbKey, payload).catch(err => {
+          console.error(`[person sync realtime ${dbKey}.${payload.table}] ${err.message}`)
+        })
+        return
+      }
+      scheduleOrgPull(dbKey, 'realtime')
+    })
     startSupabaseRealtime()
     startBackgroundOrgSyncJob()
+    startPersonSyncScheduler()
     startMaintenanceScheduler()
     if (process.env.NODE_ENV !== 'production') {
       startCodeAndDbAutoSync()
     }
-    ensureOrgRealtimePublications()
-      .then(() => syncAllOrganizations({ triggerType: 'startup' }))
-      .catch(err => console.warn('[initial org sync]', err.message))
+    Promise.all([ensureOrgRealtimePublications(), ensurePersonRealtimePublications()])
+      .then(async () => {
+        const [catalogResults, peopleResults] = await Promise.all([
+          syncAllOrganizations({ triggerType: 'startup' }),
+          syncAllPeople({ triggerType: 'startup' }),
+        ])
+        console.log(`[startup sync] organization data: ${catalogResults.length} source(s); people: ${peopleResults.length} source(s)`)
+      })
+      .catch(err => console.error('[initial organization sync]', err.message))
   } catch (err) {
     console.error('[startup check error]', err.message)
   }

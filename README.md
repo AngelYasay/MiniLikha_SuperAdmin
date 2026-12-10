@@ -28,7 +28,7 @@ MiniLikha Admin Dashboard lets a Super Admin manage several small craft organiza
 | **Inventory** | Track finished products and raw materials, reorder points, and low or out-of-stock status |
 | **Sales Management** | Record and review transactions with status, customer, items and totals adjusted by each organization's tax rate |
 | **Customers** | Customer records with their organizations, order counts and totals |
-| **Sales Report** | Filter by day, month, quarter or year, preview the report, then export to CSV or print / save as PDF |
+| **Sales Report** | Drill through year, quarter, month, day and individual orders; date-filtered reports, previews and CSV exports |
 | **Staff** | Staff profiles, roles (Super Admin, Manager, Inventory Clerk, Cashier, Staff) and per-module view / edit / delete permissions |
 | **Notifications** | Bell and full page. Click one to jump to the related record, which is highlighted. Swipe to delete, or delete all |
 | **Activity Logs** | Recent admin activity. Swipe to delete, or delete all |
@@ -85,6 +85,23 @@ npm run db:setup
 ```
  
 This creates the tables, security policies, storage bucket and the three starting organizations.
+
+### Organization staff and customer sync
+
+The backend performs a one-way import from the three organizations and reconciles every 60 seconds. It also subscribes to their configured Realtime source tables. Apply `supabase/migrations/020_one_way_person_sync.sql` to the MiniLikha database before starting the updated backend. The backend credentials must stay in `server/.env` (or its server deployment environment), never in frontend variables:
+
+- Central database: `SUPABASE_DB_URL`
+- Each source: existing `SUPABASE_<ORG>_DB_URL`, `SUPABASE_<ORG>_URL`, and `SUPABASE_<ORG>_SERVICE_ROLE_KEY` variables, where `<ORG>` is `BEAD`, `CROCHET`, or `CLAY`.
+
+The source-to-organization and source-field mappings are maintained in `server/config/personSync.js`:
+
+| Organization | Source table(s) | Central mapping |
+|---|---|---|
+| Bead Charms | `public.users` | `id`, `name`, `email`, `phone`, `role`, `status`, `avatar`; `role = customer` maps to customers, other roles to staff |
+| Crochet Products | `public.staff_management`, `public.customer_management` | Staff: `staff_id`, `staff_code`, `full_name`, `email`, `contact_number`, `staff_address`, `position`; customers: `customer_id`, `customer_name`, `customer_email`, `customer_number`, `total_orders`, `total_spent`, `last_order` |
+| Clay Figurines | `public.staff`, `public.customers` | Staff: `staff_id` is the confirmed display name and ID, `position`, `employment_status`, `created_at`; customers: `id`, `full_name`, `email`, `phone_number` |
+
+Password fields are not selected or copied. The sync writes only to the MiniLikha database; it never writes staff/customer changes back to organization databases. A full people sync can be triggered with authenticated `POST /api/sync/people`. If the backend cannot add source tables to the `supabase_realtime` publication, enable Realtime for Bead `users`, Crochet `staff_management` and `customer_management`, and Clay `staff` and `customers` in each organization's Supabase dashboard. The sync will log publication setup errors to the backend logs.
  
 ### 4. Run the app
  

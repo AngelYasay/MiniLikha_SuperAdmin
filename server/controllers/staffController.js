@@ -1,6 +1,5 @@
 import { deleteStorageFileByUrl, ensureSupabase, fetchAllRows, uploadDataUrlIfNeeded } from '../lib/supabase.js'
 import { broadcastChange } from '../lib/realtime.js'
-import { pushChangeToOrgDb } from '../lib/orgSync.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
 import { mapStaff } from '../utils/mappers.js'
 import { assertValidUuid, logActivity, resolveOrgList } from '../utils/helpers.js'
@@ -12,7 +11,7 @@ export async function listStaff(req, res, next) {
     if (allowed && allowed.length === 0) return res.json({ staff: [] })
     const filterOrgId = req.query?.orgId ? String(req.query.orgId).trim() : null
     const data = await fetchAllRows(() => {
-      let q = sb.from('staff').select('*').order('created_at', { ascending: true })
+      let q = sb.from('staff').select('*').eq('is_deleted', false).order('created_at', { ascending: true })
       if (allowed) q = q.overlaps('org_ids', allowed)
       if (filterOrgId) q = q.contains('org_ids', [filterOrgId])
       return q
@@ -129,7 +128,6 @@ export async function updateStaff(req, res, next) {
     if (error) throw error
 
     await logActivity(null, actor, 'Update Staff', `Updated ${data.name} (${data.role})`, '#3b82f6')
-    await pushChangeToOrgDb({ tableName: 'staff', action: 'UPDATE', row: data, oldRow: existing })
     broadcastChange('staff', 'UPDATE', { recordId: id, orgId: data.org_id, orgIds: data.org_ids, updatedBy: actor })
 
     res.json({ staff: mapStaff(data) })
@@ -155,7 +153,6 @@ export async function deleteStaff(req, res, next) {
 
     if (existing.photo) await deleteStorageFileByUrl(existing.photo)
     await logActivity(null, actor, 'Delete Staff', `Removed ${existing.name}`, '#ef4444')
-    await pushChangeToOrgDb({ tableName: 'staff', action: 'DELETE', oldRow: existing })
     broadcastChange('staff', 'DELETE', { recordId: id, orgId: existing.org_id, orgIds: existing.org_ids, updatedBy: actor })
 
     res.json({ ok: true })

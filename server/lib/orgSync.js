@@ -698,41 +698,6 @@ async function pullBeadOrg(centralClient, orgClient, orgRow, cfg, changedTables)
     count += await reconcileDeletedExternalRows(centralClient, 'raw_materials', orgRow, 'bead', seen, changedTables)
   }
 
-  if (has.has('users')) {
-    const { rows: users } = await orgClient.query('SELECT * FROM public.users ORDER BY id ASC')
-    const seenCust = new Set()
-    const seenStaff = new Set()
-    for (const u of users) {
-      const extId = `user-${u.id}`
-      const roleLower = String(u.role || 'customer').toLowerCase()
-      if (roleLower === 'customer') {
-        seenCust.add(extId)
-        count += await upsertCustomer(centralClient, orgRow, {
-          externalSource: 'bead',
-          externalId: extId,
-          name: u.name,
-          email: u.email,
-          phone: u.phone || '',
-        }, changedTables)
-      } else {
-        seenStaff.add(extId)
-        const photo = await mirrorOrgImageToStorage(u.avatar || '', 'staff-avatars', 'bead')
-        count += await upsertOrgStaff(centralClient, orgRow, {
-          externalSource: 'bead',
-          externalId: extId,
-          name: u.name,
-          email: u.email,
-          phone: u.phone || '',
-          role: normalizeStaffRole(u.role),
-          status: String(u.status || 'Active').toLowerCase() === 'inactive' ? 'Inactive' : 'Active',
-          photo: /^(https?:\/\/|data:)/i.test(photo) ? photo : '',
-        }, changedTables)
-      }
-    }
-    count += await reconcileDeletedExternalRows(centralClient, 'customers', orgRow, 'bead', seenCust, changedTables, false)
-    count += await reconcileDeletedExternalRows(centralClient, 'staff', orgRow, 'bead', seenStaff, changedTables, false)
-  }
-
   if (has.has('orders')) {
     const { rows: orders } = await orgClient.query('SELECT * FROM public.orders ORDER BY id ASC')
     const { rows: orderItems } = has.has('order_items') ? await orgClient.query('SELECT * FROM public.order_items ORDER BY id ASC') : { rows: [] }
@@ -1077,52 +1042,6 @@ async function pullClayOrg(centralClient, orgClient, orgRow, cfg, changedTables)
       }, changedTables)
     }
     count += await reconcileDeletedExternalRows(centralClient, 'raw_materials', orgRow, 'clay', seen, changedTables)
-  }
-
-  const { rows: authUsers } = await orgClient.query('SELECT id, email, raw_user_meta_data, last_sign_in_at FROM auth.users').catch(() => ({ rows: [] }))
-  const authByEmail = new Map(authUsers.filter(a => a.email).map(a => [String(a.email).trim().toLowerCase(), a]))
-
-  if (has.has('profiles')) {
-    const { rows: profiles } = await orgClient.query('SELECT * FROM public.profiles ORDER BY created_at ASC')
-    const seenCust = new Set()
-    const seenStaff = new Set()
-    for (const pr of profiles) {
-      const email = String(pr.email || '').trim().toLowerCase()
-      if (!email) continue
-      const extId = String(pr.id)
-      const au = authByEmail.get(email)
-      const meta = au?.raw_user_meta_data || {}
-      const phone = pr.phone_number || meta.mobile || meta.phone || ''
-      const roleLower = String(pr.role || 'customer').trim().toLowerCase()
-
-      if (roleLower === 'customer') {
-        seenCust.add(extId)
-        count += await upsertCustomer(centralClient, orgRow, {
-          externalSource: 'clay',
-          externalId: extId,
-          name: pr.full_name || meta.full_name || email,
-          email,
-          phone,
-        }, changedTables)
-      } else {
-        seenStaff.add(extId)
-        const photo = await mirrorOrgImageToStorage(meta.avatar_url || meta.picture || '', 'staff-avatars', 'clay')
-        count += await upsertOrgStaff(centralClient, orgRow, {
-          externalSource: 'clay',
-          externalId: extId,
-          name: pr.full_name || meta.full_name || email,
-          email,
-          phone,
-          role: normalizeStaffRole(pr.role),
-          status: 'Active',
-          hired: pr.created_at ? new Date(pr.created_at).toISOString().slice(0, 10) : undefined,
-          photo,
-          lastLogin: au?.last_sign_in_at || null,
-        }, changedTables)
-      }
-    }
-    count += await reconcileDeletedExternalRows(centralClient, 'customers', orgRow, 'clay', seenCust, changedTables, false)
-    count += await reconcileDeletedExternalRows(centralClient, 'staff', orgRow, 'clay', seenStaff, changedTables, false)
   }
 
   if (has.has('orders')) {

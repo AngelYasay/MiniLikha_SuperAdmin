@@ -58,11 +58,13 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
   const [view, setView] = useState('card')
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState('all')
+  const [filterOrg, setFilterOrg] = useState('All')
 
   useEffect(() => {
     if (focus?.type !== 'staff' || !focus.id) return
     setGroup('all')
     setQuery('')
+    setFilterOrg('All')
   }, [focus])
 
   useFocusFlash(focus, 'staff', clearFocus)
@@ -167,6 +169,7 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
   const admins = staff.filter(s => isAdmin(s.role))
   const visible = staff.filter(s =>
     (group === 'all' || (group === 'admin' ? isAdmin(s.role) : !isAdmin(s.role))) &&
+    (filterOrg === 'All' || (s.orgs || []).includes(filterOrg)) &&
     [s.name, s.email, s.role, s.staffId, ...(s.orgs || [])].join(' ').toLowerCase().includes(query.toLowerCase()))
   const staffId = (s) => s.staffId || `STF-${String(s.id).slice(-3).padStart(3, '0')}`
   const tiles = [
@@ -199,6 +202,15 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
           <span className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }}><Icon name="search" size={16} /></span>
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search staff by name, email, position, or organization" style={{ paddingLeft: 38, borderRadius: 12, height: 40 }} aria-label="Search staff" />
         </div>
+        <select
+          value={filterOrg}
+          onChange={e => setFilterOrg(e.target.value)}
+          aria-label="Filter staff by organization"
+          style={{ width: 'auto', height: 40, padding: '6px 12px', fontSize: 13 }}
+        >
+          <option value="All">Organization: All</option>
+          {orgs.map(org => <option key={org.id} value={org.name}>{org.name}</option>)}
+        </select>
         <button className="btn-primary flex items-center gap-1.5" style={{ height: 40, borderRadius: 12 }} onClick={openAdd}><Icon name="plus" size={16} /> New Staff</button>
         <button className="btn-ghost flex items-center justify-center" style={{ width: 40, height: 40, padding: 0, borderRadius: 12, color: 'var(--primary)' }} title="Sync now & reset view" aria-label="Sync now & reset view" onClick={() => { setQuery(''); setGroup('all'); onSyncNow?.() }}><Icon name="refresh" size={17} /></button>
       </div>
