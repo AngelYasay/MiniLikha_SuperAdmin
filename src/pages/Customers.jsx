@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { OrgBadge, Portal, peso, useFocusFlash } from '../utils.jsx'
+import { OrgBadge, Pagination, Portal, peso, useFocusFlash } from '../utils.jsx'
 import { downloadCSV } from '../ReportPreview.jsx'
 import { formatDate, useAppSettings } from '../settings.js'
 
@@ -8,11 +8,14 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
   const [search, setSearch] = useState('')
   const [filterOrg, setFilterOrg] = useState('All')
   const [viewItem, setViewItem] = useState(null)
+  const [page, setPage] = useState(1)
+  const PER_PAGE = 30
 
   useEffect(() => {
     if (focus?.type !== 'customers' || !focus.id) return
     setFilterOrg('All')
     setSearch('')
+    setPage(1)
   }, [focus])
 
   useFocusFlash(focus, 'customers', clearFocus)
@@ -21,6 +24,9 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
     (filterOrg === 'All' || (c.orgs || []).includes(filterOrg)) &&
     (c.name.toLowerCase().includes(search.toLowerCase()) || (c.email || '').toLowerCase().includes(search.toLowerCase()))
   )
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PER_PAGE))
+  const curPage = Math.min(page, pageCount)
+  const paged = filtered.slice((curPage - 1) * PER_PAGE, curPage * PER_PAGE)
 
   const handleExport = () => {
     if (!filtered.length) { toast({ msg: 'No customers to export.', type: 'error' }); return }
@@ -48,19 +54,19 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
       </div>
 
       <div className="flex flex-wrap gap-2 mb-4">
-        <select style={{ width: 'auto', padding: '6px 12px', fontSize: 13 }} value={filterOrg} onChange={e => setFilterOrg(e.target.value)}>
+        <select style={{ width: 'auto', padding: '6px 12px', fontSize: 13 }} value={filterOrg} onChange={e => { setFilterOrg(e.target.value); setPage(1) }}>
           <option value="All">Organization: All</option>
           {orgs.map(o => <option key={o.id}>{o.name}</option>)}
         </select>
         <div className="flex-1" />
-        <input style={{ width: 'min(240px, 100%)' }} placeholder="Search by name or email..." value={search} onChange={e => setSearch(e.target.value)} />
+        <input style={{ width: 'min(240px, 100%)' }} placeholder="Search by name or email..." value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
       </div>
 
       <div className="card">
         <table>
           <thead><tr><th>CUSTOMER ID</th><th>CUSTOMER NAME</th><th>EMAIL</th><th>CONTACT NUMBER</th><th>ORGANIZATIONS</th><th>TOTAL ORDERS</th><th>TOTAL SPENT</th><th>LAST ORDER</th></tr></thead>
           <tbody>
-            {filtered.map((c) => (
+            {paged.map((c) => (
               <tr key={c.id} data-focus-id={`customers:${c.id}`} onClick={() => setViewItem(c)} style={{ cursor: 'pointer' }} title="Click to view customer details & order history">
                 <td className="font-mono text-xs whitespace-nowrap" style={{ color: 'var(--primary)', fontWeight: 600 }}>CUS-{String(customers.indexOf(c) + 1).padStart(3, '0')}</td>
                 <td className="font-medium text-sm">{c.name}</td>
@@ -75,6 +81,7 @@ export default function Customers({ customers, orgs, toast, transactions = [], f
             {filtered.length === 0 && <tr><td colSpan={8} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>No customers found.</td></tr>}
           </tbody>
         </table>
+        <Pagination page={curPage} total={filtered.length} perPage={PER_PAGE} onChange={setPage} />
       </div>
 
       {viewItem && <Portal>

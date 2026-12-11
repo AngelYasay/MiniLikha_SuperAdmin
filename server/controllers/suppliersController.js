@@ -16,7 +16,7 @@ export async function listSuppliers(req, res, next) {
     }
 
     const data = await fetchAllRows(() => {
-      let query = sb.from('suppliers').select('*').order('name', { ascending: true })
+      let query = sb.from('suppliers').select('*').eq('is_deleted', false).order('name', { ascending: true })
       if (allowed) query = query.in('org_id', allowed)
       if (filterOrgId) query = query.eq('org_id', filterOrgId)
       return query

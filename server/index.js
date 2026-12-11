@@ -26,9 +26,9 @@ import { getUserOrgIds, isSuperAdmin, pruneInMemorySessions, verifyActiveSession
 import { pruneRecoveryAttempts } from './lib/recoveryRateLimit.js'
 import { getSupabase } from './lib/supabase.js'
 import { runStartupCheck } from './lib/startupCheck.js'
-import { addSseClient, setOrgRealtimeHandler, startSupabaseRealtime } from './lib/realtime.js'
+import { addSseClient, setCentralRealtimeHandler, setOrgRealtimeHandler, startSupabaseRealtime } from './lib/realtime.js'
 import { startCodeAndDbAutoSync } from './lib/autoSync.js'
-import { ensureOrgRealtimePublications, scheduleOrgPull, startBackgroundOrgSyncJob, syncAllOrganizations } from './lib/orgSync.js'
+import { ensureOrgRealtimePublications, pushChangeToOrgDb, scheduleOrgPull, startBackgroundOrgSyncJob, syncAllOrganizations } from './lib/orgSync.js'
 import {
   ensurePersonRealtimePublications,
   handlePersonRealtimeChange,
@@ -193,6 +193,29 @@ async function boot() {
 
   try {
     await runStartupCheck()
+    setCentralRealtimeHandler(async (payload) => {
+      const supportedTables = new Set([
+        'product_categories',
+        'products',
+        'inventory_items',
+        'raw_materials',
+        'transactions',
+        'staff',
+      ])
+      if (!supportedTables.has(payload?.table)) return
+
+      const eventType = String(payload.eventType || '').toUpperCase()
+      if (!['INSERT', 'UPDATE', 'DELETE'].includes(eventType)) return
+
+      const row = payload.new && Object.keys(payload.new).length > 0 ? payload.new : null
+      const oldRow = payload.old && Object.keys(payload.old).length > 0 ? payload.old : null
+      await pushChangeToOrgDb({
+        tableName: payload.table,
+        action: eventType,
+        row,
+        oldRow,
+      })
+    })
     setOrgRealtimeHandler((dbKey, payload) => {
       if (isPersonSyncTable(dbKey, payload.table)) {
         handlePersonRealtimeChange(dbKey, payload).catch(err => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { OrgBadge, StatusBadge, Portal, ConfirmModal, useFocusFlash } from '../utils.jsx'
+import { OrgBadge, StatusBadge, Portal, ConfirmModal, Pagination, useFocusFlash } from '../utils.jsx'
 import { PageHeader, Segmented, Icon } from '../ui.jsx'
 import { uploadsApi } from '../api/resources.js'
 import { formatDate, formatDateTime, getSettings, useAppSettings } from '../settings.js'
@@ -59,12 +59,15 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState('all')
   const [filterOrg, setFilterOrg] = useState('All')
+  const [page, setPage] = useState(1)
+  const PER_PAGE = 30
 
   useEffect(() => {
     if (focus?.type !== 'staff' || !focus.id) return
     setGroup('all')
     setQuery('')
     setFilterOrg('All')
+    setPage(1)
   }, [focus])
 
   useFocusFlash(focus, 'staff', clearFocus)
@@ -171,6 +174,9 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
     (group === 'all' || (group === 'admin' ? isAdmin(s.role) : !isAdmin(s.role))) &&
     (filterOrg === 'All' || (s.orgs || []).includes(filterOrg)) &&
     [s.name, s.email, s.role, s.staffId, ...(s.orgs || [])].join(' ').toLowerCase().includes(query.toLowerCase()))
+  const pageCount = Math.max(1, Math.ceil(visible.length / PER_PAGE))
+  const curPage = Math.min(page, pageCount)
+  const paged = visible.slice((curPage - 1) * PER_PAGE, curPage * PER_PAGE)
   const staffId = (s) => s.staffId || `STF-${String(s.id).slice(-3).padStart(3, '0')}`
   const tiles = [
     { key: 'admin', label: 'Admin', count: admins.length, icon: 'shield', bg: 'linear-gradient(135deg, var(--primary-light), color-mix(in srgb, var(--primary-soft) 40%, white))' },
@@ -181,12 +187,12 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
   return (
     <div>
       <PageHeader title="Staff Management" sub="Manage and oversee your team members efficiently.">
-        <Segmented options={[['list', <span key="l" className="flex items-center gap-1.5"><Icon name="list" size={13} /> List</span>], ['card', <span key="c" className="flex items-center gap-1.5"><Icon name="grid" size={13} /> Card</span>]]} value={view} onChange={setView} />
+        <Segmented options={[['list', <span key="l" className="flex items-center gap-1.5"><Icon name="list" size={13} /> List</span>], ['card', <span key="c" className="flex items-center gap-1.5"><Icon name="grid" size={13} /> Card</span>]]} value={view} onChange={(next) => { setView(next); setPage(1) }} />
       </PageHeader>
 
       <div className="grid grid-cols-3 gap-4 mb-5 stagger">
         {tiles.map(t => (
-          <button key={t.key} onClick={() => setGroup(t.key)} className="stat-card text-left"
+          <button key={t.key} onClick={() => { setGroup(t.key); setPage(1) }} className="stat-card text-left"
             style={{ background: t.bg, padding: '16px 18px', outline: group === t.key ? '2px solid var(--primary)' : 'none', outlineOffset: -2 }} aria-pressed={group === t.key}>
             <div className="text-sm font-semibold mb-1">{t.label}</div>
             <div className="flex items-end justify-between">
@@ -200,11 +206,11 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
       <div className="flex flex-wrap items-center gap-3 mb-5">
         <div className="relative flex-1" style={{ minWidth: 180 }}>
           <span className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }}><Icon name="search" size={16} /></span>
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search staff by name, email, position, or organization" style={{ paddingLeft: 38, borderRadius: 12, height: 40 }} aria-label="Search staff" />
+          <input value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} placeholder="Search staff by name, email, position, or organization" style={{ paddingLeft: 38, borderRadius: 12, height: 40 }} aria-label="Search staff" />
         </div>
         <select
           value={filterOrg}
-          onChange={e => setFilterOrg(e.target.value)}
+          onChange={e => { setFilterOrg(e.target.value); setPage(1) }}
           aria-label="Filter staff by organization"
           style={{ width: 'auto', height: 40, padding: '6px 12px', fontSize: 13 }}
         >
@@ -212,12 +218,12 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
           {orgs.map(org => <option key={org.id} value={org.name}>{org.name}</option>)}
         </select>
         <button className="btn-primary flex items-center gap-1.5" style={{ height: 40, borderRadius: 12 }} onClick={openAdd}><Icon name="plus" size={16} /> New Staff</button>
-        <button className="btn-ghost flex items-center justify-center" style={{ width: 40, height: 40, padding: 0, borderRadius: 12, color: 'var(--primary)' }} title="Sync now & reset view" aria-label="Sync now & reset view" onClick={() => { setQuery(''); setGroup('all'); onSyncNow?.() }}><Icon name="refresh" size={17} /></button>
+        <button className="btn-ghost flex items-center justify-center" style={{ width: 40, height: 40, padding: 0, borderRadius: 12, color: 'var(--primary)' }} title="Sync now & reset view" aria-label="Sync now & reset view" onClick={() => { setQuery(''); setGroup('all'); setPage(1); onSyncNow?.() }}><Icon name="refresh" size={17} /></button>
       </div>
 
       {view === 'card' ? (
         <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
-          {visible.map(s => (
+          {paged.map(s => (
             <div key={s.id} className="card staff-card" data-focus-id={`staff:${s.id}`}>
               <div className="flex flex-col items-center text-center px-4 pt-6 pb-4">
                 <div className="relative mb-3">
@@ -242,7 +248,7 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
           <table className="table-soft" style={{ minWidth: 900 }}>
             <thead><tr><th>Staff ID</th><th>Staff Member</th><th>Position</th><th>Assigned Org</th><th>Status</th><th>Last Login</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
-              {visible.map(s => (
+              {paged.map(s => (
                 <tr key={s.id} data-focus-id={`staff:${s.id}`}>
                   <td className="font-mono text-xs whitespace-nowrap" style={{ color: 'var(--primary)', fontWeight: 600 }}>{staffId(s)}</td>
                   <td>
@@ -273,6 +279,7 @@ export default function Staff({ staff, setStaff, onSaveStaff, onDeleteStaff, onA
           </table>
         </div>
       )}
+      <Pagination page={curPage} total={visible.length} perPage={PER_PAGE} onChange={setPage} />
 
       {selectedStaff && <Portal>
         <div className="modal-overlay" onClick={() => setSelectedStaff(null)}>

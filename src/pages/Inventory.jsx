@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { OrgBadge, StatusBadge, Portal, ConfirmModal, ProductThumb, productImage, useFocusFlash } from '../utils.jsx'
+import { OrgBadge, StatusBadge, Portal, ConfirmModal, Pagination, ProductThumb, productImage, useFocusFlash } from '../utils.jsx'
 import { uploadsApi } from '../api/resources.js'
 import { formatDateTime, useAppSettings } from '../settings.js'
 import beadsImg from '../assets/materials/beads.jpg'
@@ -31,10 +31,11 @@ function StockLevel({ stock, min }) {
   )
 }
 
-export default function Inventory({ inventory: products_, setInventory: setProducts_, materials = [], setMaterials, onSaveInventory, onRestockInventory, onDeleteInventory, orgs, toast, products = [], focus, clearFocus }) {
+export default function Inventory({ inventory: products_, setInventory: setProducts_, materials = [], setMaterials, suppliers = [], onSaveInventory, onRestockInventory, onDeleteInventory, orgs, toast, products = [], focus, clearFocus }) {
   const settings = useAppSettings()
   const [tab, setTab] = useState('products')
   const isRaw = tab === 'materials'
+  const isSupplier = tab === 'suppliers'
   const imageFor = (item) => item.image || (isRaw ? MATERIAL_IMG[item.category] : productImage(products, item.name, item.org) || KEYWORD_IMG.find(([re]) => re.test(item.name))?.[1]) || ''
   // Both tabs share the same table + edit modal; only the list differs
   const inventory = isRaw ? materials : products_
@@ -47,6 +48,9 @@ export default function Inventory({ inventory: products_, setInventory: setProdu
   const [restockItem, setRestockItem] = useState(null)
   const [restockQty, setRestockQty] = useState('10')
   const [confirm, setConfirm] = useState(null)
+  const [viewSupplier, setViewSupplier] = useState(null)
+  const [page, setPage] = useState(1)
+  const PER_PAGE = 30
 
   const thresholdFor = (orgName) => {
     const val = parseInt(orgs.find(o => o.name === orgName)?.threshold, 10)
@@ -67,13 +71,16 @@ export default function Inventory({ inventory: products_, setInventory: setProdu
 
   useEffect(() => {
     if (focus?.type !== 'inventory' || !focus.id) return
-    const nextTab = focus.tab === 'materials' || (!focus.tab && materials.some(m => String(m.id) === String(focus.id)))
-      ? 'materials'
-      : 'products'
+    const nextTab = focus.tab === 'suppliers'
+      ? 'suppliers'
+      : focus.tab === 'materials' || (!focus.tab && materials.some(m => String(m.id) === String(focus.id)))
+        ? 'materials'
+        : 'products'
     setTab(nextTab)
     setFilterOrg('All')
     setFilterStatus('All')
     setSearch('')
+    setPage(1)
   }, [focus, materials])
 
   const matchedInv = focus?.type === 'inventory' && focus.id
@@ -87,6 +94,25 @@ export default function Inventory({ inventory: products_, setInventory: setProdu
     (filterStatus === 'All' || i.status === filterStatus) &&
     [i.name, i.sku, i.category, i.supplier].join(' ').toLowerCase().includes(search.toLowerCase())
   )
+  const supplierFiltered = suppliers.filter(s =>
+    (filterOrg === 'All' || s.orgId === orgs.find(o => o.name === filterOrg)?.id) &&
+    [
+      s.name,
+      s.contactPerson,
+      s.email,
+      s.phone,
+      s.address,
+      s.sourceId,
+      s.externalSource,
+      s.platformOrLink,
+      s.materialFocus,
+      s.paymentTerms,
+    ].join(' ').toLowerCase().includes(search.toLowerCase())
+  )
+  const visibleRows = isSupplier ? supplierFiltered : filtered
+  const pageCount = Math.max(1, Math.ceil(visibleRows.length / PER_PAGE))
+  const curPage = Math.min(page, pageCount)
+  const paged = visibleRows.slice((curPage - 1) * PER_PAGE, curPage * PER_PAGE)
 
   const nextSku = () => {
     const prefix = isRaw ? 'MAT' : 'INV'
@@ -205,6 +231,11 @@ export default function Inventory({ inventory: products_, setInventory: setProdu
   const needReorder = inventory.filter(i => i.status !== 'Sufficient').length
   const outCount = inventory.filter(i => i.status === 'Out of Stock').length
   const noun = isRaw ? 'materials' : 'items'
+  const activeSupplierCount = suppliers.filter(s => s.isActive).length
+  const supplierOrgCount = new Set(suppliers.map(s => s.orgId).filter(Boolean)).size
+  const supplierOrgName = viewSupplier
+    ? orgs.find(o => o.id === viewSupplier.orgId)?.name || viewSupplier.externalSource || 'Unknown organization'
+    : ''
 
   return (
     <div>
@@ -212,39 +243,69 @@ export default function Inventory({ inventory: products_, setInventory: setProdu
         {criticalCount > 0 && <span className="badge-critical flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold"><Icon name="alert" size={13} /> {criticalCount} critical alert{criticalCount > 1 ? 's' : ''}</span>}
       </PageHeader>
 
-      <div className="grid grid-cols-4 gap-4 mb-5 stagger">
-        <KpiCard icon="box" label={isRaw ? 'Materials Tracked' : 'Items Tracked'} value={inventory.length} />
-        <KpiCard icon="orders" label="Units on Hand" value={units.toLocaleString()} />
-        <KpiCard icon="refresh" label="Need Reorder" value={needReorder} />
-        <KpiCard icon="alert" label="Out of Stock" value={outCount} />
-      </div>
+      {isSupplier ? (
+        <div className="grid grid-cols-4 gap-4 mb-5 stagger">
+          <KpiCard icon="box" label="Suppliers" value={suppliers.length} />
+          <KpiCard icon="orders" label="Active Suppliers" value={activeSupplierCount} />
+          <KpiCard icon="users" label="Organizations" value={supplierOrgCount} />
+          <KpiCard icon="alert" label="Inactive Suppliers" value={suppliers.length - activeSupplierCount} />
+        </div>
+      ) : (
+        <div className="grid grid-cols-4 gap-4 mb-5 stagger">
+          <KpiCard icon="box" label={isRaw ? 'Materials Tracked' : 'Items Tracked'} value={inventory.length} />
+          <KpiCard icon="orders" label="Units on Hand" value={units.toLocaleString()} />
+          <KpiCard icon="refresh" label="Need Reorder" value={needReorder} />
+          <KpiCard icon="alert" label="Out of Stock" value={outCount} />
+        </div>
+      )}
 
       <div className="flex items-center gap-3 mb-4 flex-wrap">
-        <Segmented solid value={tab} onChange={(t) => { setTab(t); setFilterStatus('All'); setSearch('') }}
-          options={[['products', `Products (${products_.length})`], ['materials', `Raw Materials (${materials.length})`]]} />
+        <Segmented solid value={tab} onChange={(t) => { setTab(t); setFilterStatus('All'); setSearch(''); setPage(1) }}
+          options={[['products', `Products (${products_.length})`], ['materials', `Raw Materials (${materials.length})`], ['suppliers', `Suppliers (${suppliers.length})`]]} />
         <div className="flex-1" />
-        <select className="pill-select" style={{ padding: '8px 12px' }} value={filterOrg} onChange={e => setFilterOrg(e.target.value)} aria-label="Organization">
+        <select className="pill-select" style={{ padding: '8px 12px' }} value={filterOrg} onChange={e => { setFilterOrg(e.target.value); setPage(1) }} aria-label="Organization">
           <option value="All">All organizations</option>
           {orgs.map(o => <option key={o.id}>{o.name}</option>)}
         </select>
-        <select className="pill-select" style={{ padding: '8px 12px' }} value={filterStatus} onChange={e => setFilterStatus(e.target.value)} aria-label="Status">
-          <option value="All">All statuses</option>
-          {['Sufficient', 'Reorder Soon', 'Low Stock', 'Critical Low', 'Out of Stock'].map(s => <option key={s}>{s}</option>)}
-        </select>
+        {!isSupplier && (
+          <select className="pill-select" style={{ padding: '8px 12px' }} value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setPage(1) }} aria-label="Status">
+            <option value="All">All statuses</option>
+            {['Sufficient', 'Reorder Soon', 'Low Stock', 'Critical Low', 'Out of Stock'].map(s => <option key={s}>{s}</option>)}
+          </select>
+        )}
         <div className="relative inv-search" style={{ width: 'min(240px, 100%)' }}>
           <span className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }}><Icon name="search" size={15} /></span>
-          <input style={{ paddingLeft: 34, borderRadius: 10 }} placeholder={isRaw ? 'Search material, ID or supplier' : 'Search name or product ID'} value={search} onChange={e => setSearch(e.target.value)} aria-label="Search inventory" />
+          <input style={{ paddingLeft: 34, borderRadius: 10 }} placeholder={isSupplier ? 'Search supplier, contact, email or source' : isRaw ? 'Search material, ID or supplier' : 'Search name or product ID'} value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} aria-label="Search inventory" />
         </div>
       </div>
 
       <div className="card overflow-x-auto" style={{ padding: 8 }}>
         <table className="table-soft" style={{ minWidth: 900 }}>
-          <thead><tr>
-            <th>{isRaw ? 'Material ID' : 'Product ID'}</th><th>{isRaw ? 'Material Name' : 'Product Name'}</th><th>Division</th><th>{isRaw ? 'Type / Supplier' : 'Category'}</th>
-            <th style={{ width: 190 }}>Stock / Minimum</th><th>Status</th><th>Last Restocked</th>
-          </tr></thead>
+          <thead>
+            {isSupplier ? (
+              <tr><th>SUPPLIER ID</th><th>SUPPLIER NAME</th><th>ORGANIZATION</th><th>CONTACT PERSON</th><th>EMAIL</th><th>PHONE</th><th>STATUS</th></tr>
+            ) : (
+              <tr>
+                <th>{isRaw ? 'Material ID' : 'Product ID'}</th><th>{isRaw ? 'Material Name' : 'Product Name'}</th><th>Division</th><th>{isRaw ? 'Type / Supplier' : 'Category'}</th>
+                <th style={{ width: 190 }}>Stock / Minimum</th><th>Status</th><th>Last Restocked</th>
+              </tr>
+            )}
+          </thead>
           <tbody>
-            {filtered.map(item => (
+            {isSupplier ? paged.map(supplier => {
+              const orgName = orgs.find(o => o.id === supplier.orgId)?.name || supplier.externalSource || 'Unknown organization'
+              return (
+                <tr key={supplier.id} onClick={() => setViewSupplier(supplier)} style={{ cursor: 'pointer' }} title="Click to view supplier details">
+                  <td className="font-mono text-xs whitespace-nowrap" style={{ color: 'var(--primary)', fontWeight: 600 }}>{supplier.sourceId || supplier.id}</td>
+                  <td className="font-medium text-sm">{supplier.name}</td>
+                  <td><OrgBadge name={orgName} /></td>
+                  <td className="text-sm">{supplier.contactPerson || '—'}</td>
+                  <td className="text-xs">{supplier.email || '—'}</td>
+                  <td className="text-xs">{supplier.phone || '—'}</td>
+                  <td><StatusBadge s={supplier.isActive ? 'Active' : 'Inactive'} /></td>
+                </tr>
+              )
+            }) : paged.map(item => (
               <tr key={item.id} data-focus-id={`inventory:${item.id}`}>
                 <td className="font-mono text-xs whitespace-nowrap" style={{ color: 'var(--text)' }}>{item.sku || '—'}</td>
                 <td>
@@ -266,11 +327,66 @@ export default function Inventory({ inventory: products_, setInventory: setProdu
                 <td className="text-xs whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>{formatDateTime(item.updatedAt || item.audited, settings)}</td>
               </tr>
             ))}
-            {filtered.length === 0 && <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>No {noun} match your filters.</td></tr>}
+            {visibleRows.length === 0 && <tr><td colSpan={isSupplier ? 7 : 7} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>No {isSupplier ? 'suppliers' : noun} match your filters.</td></tr>}
           </tbody>
         </table>
+        <Pagination page={curPage} total={visibleRows.length} perPage={PER_PAGE} onChange={setPage} />
       </div>
-      <div className="text-xs mt-2 px-1" style={{ color: 'var(--text-muted)' }}>Showing {filtered.length} of {inventory.length} {noun}</div>
+      <div className="text-xs mt-2 px-1" style={{ color: 'var(--text-muted)' }}>
+        Showing {visibleRows.length} of {isSupplier ? suppliers.length : inventory.length} {isSupplier ? 'suppliers' : noun}
+      </div>
+
+      {viewSupplier && <Portal>
+        <div className="modal-overlay" onClick={() => setViewSupplier(null)}>
+          <div className="card" style={{ width: 'min(620px, 94vw)', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+            <div className="flex justify-between items-start gap-3 mb-4">
+              <div>
+                <h2 className="font-bold text-lg">{viewSupplier.name}</h2>
+                <div className="font-mono text-xs mt-1" style={{ color: 'var(--primary)', fontWeight: 600 }}>{viewSupplier.sourceId || viewSupplier.id}</div>
+              </div>
+              <button onClick={() => setViewSupplier(null)} style={{ fontSize: 20, color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
+            </div>
+
+            <div className="flex flex-wrap gap-2 mb-4">
+              <OrgBadge name={supplierOrgName} />
+              <StatusBadge s={viewSupplier.isActive ? 'Active' : 'Inactive'} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 mb-4">
+              {[
+                ['Contact Person', viewSupplier.contactPerson],
+                ['Email', viewSupplier.email],
+                ['Phone', viewSupplier.phone],
+                ['Address', viewSupplier.address],
+                ['Platform / Link', viewSupplier.platformOrLink],
+                ['Material Focus', viewSupplier.materialFocus],
+                ['Payment Terms', viewSupplier.paymentTerms],
+                ['Lead Time (days)', viewSupplier.leadTimeDays || 0],
+                ['External Source', viewSupplier.externalSource],
+                ['External ID', viewSupplier.externalId],
+                ['Last Synced', viewSupplier.syncedAt ? formatDateTime(viewSupplier.syncedAt, settings) : '—'],
+                ['Created', viewSupplier.createdAt ? formatDateTime(viewSupplier.createdAt, settings) : '—'],
+              ].map(([label, value]) => (
+                <div key={label} className="p-3 rounded-lg" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                  <div className="text-xs mb-1" style={{ color: 'var(--text-muted)' }}>{label}</div>
+                  {label === 'Platform / Link' && value && /^https?:\/\//i.test(value)
+                    ? <a className="text-sm font-medium" href={value} target="_blank" rel="noreferrer" style={{ color: 'var(--primary)', overflowWrap: 'anywhere' }}>{value}</a>
+                    : <div className="text-sm font-medium" style={{ overflowWrap: 'anywhere' }}>{value || '—'}</div>}
+                </div>
+              ))}
+            </div>
+
+            <div className="p-3 rounded-lg" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+              <div className="text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Notes</div>
+              <div className="text-sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{viewSupplier.notes || '—'}</div>
+            </div>
+
+            <div className="flex justify-end mt-5">
+              <button className="btn-ghost" onClick={() => setViewSupplier(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      </Portal>}
 
       {confirm && <ConfirmModal msg={`Remove "${confirm.name}" from inventory?`} onConfirm={() => handleDelete(confirm.id)} onCancel={() => setConfirm(null)} />}
 

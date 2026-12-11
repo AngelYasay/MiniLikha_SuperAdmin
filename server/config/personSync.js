@@ -70,7 +70,9 @@ export const PERSON_SYNC_CONFIG = {
           staff: {
             sourceId: 'staff_id',
             staffCode: 'staff_id',
-            name: 'staff_id',
+            name: 'full_name',
+            email: 'email',
+            phone: 'phone_number',
             role: 'position',
             status: 'employment_status',
             hired: 'created_at',

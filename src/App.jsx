@@ -25,6 +25,7 @@ import {
   productsApi,
   settingsApi,
   staffApi,
+  suppliersApi,
   syncApi,
   transactionsApi,
 } from './api/resources.js'
@@ -81,6 +82,7 @@ export default function App() {
   const [inventory, setInventory] = useState([])
   const [staff, setStaff] = useState([])
   const [materials, setMaterials] = useState([])
+  const [suppliers, setSuppliers] = useState([])
   const [appSettings, setAppSettings] = useState(DEFAULT_SETTINGS)
   const [activityLogs, setActivityLogs] = useState([])
 
@@ -126,6 +128,7 @@ export default function App() {
         custRes,
         txRes,
         staffRes,
+        suppliersRes,
         notifRes,
         settingsRes,
       ] = await Promise.all([
@@ -137,6 +140,7 @@ export default function App() {
         customersApi.list(),
         transactionsApi.list(),
         staffApi.list(),
+        suppliersApi.list(),
         notificationsApi.list(),
         loadSettings(),
       ])
@@ -149,6 +153,7 @@ export default function App() {
       setCustomers(custRes.customers || [])
       setTransactions(txRes.transactions || [])
       setStaff(staffRes.staff || [])
+      setSuppliers(suppliersRes.suppliers || [])
       setNotifications(notifRes.notifications || [])
 
       if (settingsRes.profile) {
@@ -261,6 +266,7 @@ export default function App() {
         if (tables.has('customers')) tasks.push(customersApi.list().then(r => setCustomers(r.customers || [])))
         if (tables.has('transactions') || tables.has('transaction_items')) tasks.push(transactionsApi.list().then(r => setTransactions(r.transactions || [])))
         if (tables.has('staff')) tasks.push(staffApi.list().then(r => setStaff(r.staff || [])))
+        if (tables.has('suppliers')) tasks.push(suppliersApi.list().then(r => setSuppliers(r.suppliers || [])))
         if (tables.has('notifications')) tasks.push(notificationsApi.list().then(r => setNotifications(r.notifications || [])))
         if (tables.has('app_settings') || tables.has('admin_users')) {
           tasks.push(loadSettings().then(r => {
@@ -273,7 +279,6 @@ export default function App() {
           tasks.push(activityLogsApi.list().then(r => setActivityLogs(r.activityLogs || [])))
         }
         await Promise.all(tasks)
-        if (tables.has('suppliers')) window.dispatchEvent(new Event('suppliers:changed'))
         if (notice?.updatedBy) {
           showToast({ msg: `Updated by ${notice.updatedBy}`, type: 'info' })
         }
@@ -838,7 +843,7 @@ export default function App() {
       case 'products':      return <Products key={productOrg} initialOrg={productOrg} products={products} setProducts={setProducts} categories={categories} transactions={transactions} onSaveProduct={handleSaveProduct} onDeleteProduct={handleDeleteProduct} orgs={orgs} toast={showToast} focus={focus} clearFocus={clearFocus} />
       case 'customers':     return <Customers customers={customers} setCustomers={setCustomers} onSaveCustomer={handleSaveCustomer} onDeleteCustomer={handleDeleteCustomer} orgs={orgs} toast={showToast} transactions={transactions} focus={focus} clearFocus={clearFocus} />
       case 'transactions':  return <Transactions transactions={transactions} setTransactions={setTransactions} orgs={orgs} products={products} customers={customers} toast={showToast} invoicePrefix={appSettings.invoicePrefix} onRecordSale={handleRecordSale} onUpdateTxStatus={handleUpdateTxStatus} onDeleteTx={handleDeleteTx} focus={focus} clearFocus={clearFocus} />
-      case 'inventory':     return <Inventory products={products} inventory={inventory} setInventory={setInventory} materials={materials} setMaterials={setMaterials} onSaveInventory={handleSaveInventory} onRestockInventory={handleRestockInventory} onDeleteInventory={handleDeleteInventory} orgs={orgs} toast={showToast} focus={focus} clearFocus={clearFocus} />
+      case 'inventory':     return <Inventory products={products} inventory={inventory} setInventory={setInventory} materials={materials} setMaterials={setMaterials} suppliers={suppliers} onSaveInventory={handleSaveInventory} onRestockInventory={handleRestockInventory} onDeleteInventory={handleDeleteInventory} orgs={orgs} toast={showToast} focus={focus} clearFocus={clearFocus} />
       case 'reports':       return <Reports customers={customers} orgs={orgs} transactions={transactions} products={products} inventory={inventory} toast={showToast} />
       case 'staff':         return <Staff staff={staff} setStaff={setStaff} onSaveStaff={handleSaveStaff} onDeleteStaff={handleDeleteStaff} onAssignStaffRole={handleAssignStaffRole} onToggleStaffStatus={handleToggleStaffStatus} onSyncNow={handleSyncNow} orgs={orgs} toast={showToast} adminAvatar={avatar} adminEmail={account.email} focus={focus} clearFocus={clearFocus} />
       case 'notifications': return <NotificationsPage notifications={notifications} setNotifications={setNotifications} onMarkNotificationRead={handleMarkNotificationRead} onMarkAllRead={handleMarkAllRead} onDeleteNotification={handleDeleteNotification} onDeleteAllNotifications={handleDeleteAllNotifications} setPage={setPage} openNotification={openNotification} />

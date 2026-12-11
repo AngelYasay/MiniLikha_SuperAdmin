@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import OrgSection from './OrgSection.jsx'
-import { StatusBadge, Portal, ConfirmModal, peso, netSales, useFocusFlash } from '../utils.jsx'
+import { StatusBadge, Portal, ConfirmModal, Pagination, peso, netSales, useFocusFlash } from '../utils.jsx'
 import { uploadsApi } from '../api/resources.js'
 import { formatDate, useAppSettings } from '../settings.js'
 
@@ -12,11 +12,14 @@ export default function Organizations({ orgs, setOrgs, onSaveOrg, onDeleteOrg, o
   const [confirm, setConfirm] = useState(null)
   const [search, setSearch] = useState('')
   const [filterStatus, setFilterStatus] = useState('All')
+  const [page, setCurrentPage] = useState(1)
+  const PER_PAGE = 30
 
   useEffect(() => {
     if (focus?.type !== 'organizations' || !focus.id) return
     setFilterStatus('All')
     setSearch('')
+    setCurrentPage(1)
   }, [focus])
 
   useFocusFlash(focus, 'organizations', clearFocus)
@@ -27,6 +30,9 @@ export default function Organizations({ orgs, setOrgs, onSaveOrg, onDeleteOrg, o
     (filterStatus === 'All' || o.status === filterStatus) &&
     o.name.toLowerCase().includes(search.toLowerCase())
   )
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PER_PAGE))
+  const curPage = Math.min(page, pageCount)
+  const paged = filtered.slice((curPage - 1) * PER_PAGE, curPage * PER_PAGE)
 
   const openAdd = () => { setForm(emptyForm); setEditItem(null); setShowModal(true) }
   const openEdit = (org) => {
@@ -103,13 +109,13 @@ export default function Organizations({ orgs, setOrgs, onSaveOrg, onDeleteOrg, o
 
       <h2 id="org-manage" className="font-bold mb-3" style={{ fontSize: 17 }}>Manage Organizations</h2>
       <div className="flex flex-wrap gap-2 mb-4">
-        <select style={{ width: 'auto', padding: '6px 12px', fontSize: 13 }} value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
+        <select style={{ width: 'auto', padding: '6px 12px', fontSize: 13 }} value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setCurrentPage(1) }}>
           <option value="All">Status: All</option>
           <option>Active</option>
           <option>Inactive</option>
         </select>
         <div className="flex-1" />
-        <input style={{ width: 'min(240px, 100%)' }} placeholder="Search organizations..." value={search} onChange={e => setSearch(e.target.value)} />
+        <input style={{ width: 'min(240px, 100%)' }} placeholder="Search organizations..." value={search} onChange={e => { setSearch(e.target.value); setCurrentPage(1) }} />
       </div>
 
       <div className="card">
@@ -118,7 +124,7 @@ export default function Organizations({ orgs, setOrgs, onSaveOrg, onDeleteOrg, o
             <tr><th>ID</th><th>ORGANIZATION</th><th>STATUS</th><th>PRODUCTS</th><th>SALES</th><th>ESTABLISHED</th><th>ACTIONS</th></tr>
           </thead>
           <tbody>
-            {filtered.map(org => (
+            {paged.map(org => (
               <tr key={org.id} data-focus-id={`organizations:${org.id}`}>
                 <td className="font-mono text-xs" style={{ color: 'var(--primary)', fontWeight: 600 }}>ORG-{String(orgs.indexOf(org) + 1).padStart(3, '0')}</td>
                 <td>
@@ -151,6 +157,7 @@ export default function Organizations({ orgs, setOrgs, onSaveOrg, onDeleteOrg, o
             )}
           </tbody>
         </table>
+        <Pagination page={curPage} total={filtered.length} perPage={PER_PAGE} onChange={setCurrentPage} />
       </div>
 
       {confirm && <ConfirmModal msg={`Delete "${confirm.name}"? This cannot be undone.`} onConfirm={() => handleDelete(confirm.id)} onCancel={() => setConfirm(null)} />}

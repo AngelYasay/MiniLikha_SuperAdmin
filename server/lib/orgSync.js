@@ -922,7 +922,7 @@ async function pullCrochetOrg(centralClient, orgClient, orgRow, cfg, changedTabl
         reorder,
         unit: 'packs',
         supplier: '',
-        status: r.status || computeInventoryStatus(varStock, reorder),
+        status: computeInventoryStatus(varStock, reorder),
         image,
       }, changedTables)
     }
@@ -940,7 +940,7 @@ async function pullCrochetOrg(centralClient, orgClient, orgRow, cfg, changedTabl
       count += await upsertTransaction(centralClient, orgRow, {
         externalSource: 'crochet',
         externalId: extId,
-        invoiceNo: t.invoice_no,
+        invoiceNo: t.invoice_no || `CR-${extId}`,
         customerEmail: '',
         customerName: t.customer_name || 'Customer',
         productSummary: t.product_summary || 'Order Items',
@@ -1028,6 +1028,7 @@ async function pullClayOrg(centralClient, orgClient, orgRow, cfg, changedTables)
       seen.add(extId)
       const stock = Math.round(Number(m.quantity_available || 0))
       const reorder = Math.round(Number(m.minimum_stock_level || 5))
+      const image = await mirrorOrgImageToStorage(m.image_url || '', 'materials', 'clay')
       count += await upsertInventoryOrMaterial(centralClient, 'raw_materials', orgRow, {
         externalSource: 'clay',
         externalId: extId,
@@ -1040,7 +1041,7 @@ async function pullClayOrg(centralClient, orgClient, orgRow, cfg, changedTables)
         supplier: m.supplier_name || '',
         status: computeInventoryStatus(stock, reorder),
         audited: m.updated_at ? new Date(m.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : formatShortDate(),
-        image: '',
+        image,
       }, changedTables)
     }
     count += await reconcileDeletedExternalRows(centralClient, 'raw_materials', orgRow, 'clay', seen, changedTables)
@@ -1110,12 +1111,181 @@ async function syncOrgByDbKey(dbKey, triggerType = 'interval') {
       orgRow = await getCentralOrgRow(centralPool, cfg.dbKey, cfg.orgName)
       if (!orgRow) return { org: cfg.orgName, recordsSynced: 0 }
 
-      if (cfg.dbKey === 'bead') recordsSynced = await pullBeadOrg(centralPool, orgPool, orgRow, cfg, changedTables)
-      else if (cfg.dbKey === 'crochet') recordsSynced = await pullCrochetOrg(centralPool, orgPool, orgRow, cfg, changedTables)
-      else if (cfg.dbKey === 'clay') recordsSynced = await pullClayOrg(centralPool, orgPool, orgRow, cfg, changedTables)
+      let supplierError = null
+      try {
+        recordsSynced += await syncSuppliersForOrg(centralPool, orgPool, orgRow, cfg, changedTables)
+      } catch (err) {
+        supplierError = err
+        console.warn(`[sync suppliers ${cfg.orgName}]`, err.message)
+      }
+
+      if (cfg.dbKey === 'bead') recordsSynced += await pullBeadOrg(centralPool, orgPool, orgRow, cfg, changedTables)
+      else if (cfg.dbKey === 'crochet') recordsSynced += await pullCrochetOrg(centralPool, orgPool, orgRow, cfg, changedTables)
+      else if (cfg.dbKey === 'clay') recordsSynced += await pullClayOrg(centralPool, orgPool, orgRow, cfg, changedTables)
+      if (supplierError) throw supplierError
 
       for (const tbl of changedTables) {
         broadcastChange(tbl, 'SYNC', { orgId: orgRow.id, updatedBy: `${orgRow.name} Sync` })
+      }
+
+      function supplierKey(name) {
+        return String(name || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+      }
+
+      async function syncSuppliersForOrg(centralPool, orgPool, orgRow, cfg, changedTables) {
+        let sourceRows = []
+        if (cfg.dbKey === 'crochet') {
+          const { rows } = await orgPool.query('SELECT * FROM public.suppliers ORDER BY supplier_id ASC')
+          sourceRows = rows.map(row => ({
+            sourceId: String(row.supplier_code || row.supplier_id),
+            externalId: `crochet:supplier:${row.supplier_id}`,
+            name: String(row.supplier_name || '').trim(),
+            contactPerson: String(row.contact_person || '').trim(),
+            email: String(row.email || '').trim(),
+            phone: String(row.contact_number || '').trim(),
+            address: String(row.address || '').trim(),
+            notes: String(row.notes || '').trim(),
+            platformOrLink: String(row.website_link || row.platform_or_link || '').trim(),
+            materialFocus: String(row.material_focus || '').trim(),
+            paymentTerms: String(row.payment_terms || '').trim(),
+            leadTimeDays: Number(row.lead_time_days ?? 0),
+            isActive: row.is_active !== false,
+          }))
+        } else {
+          const sourceColumn = cfg.dbKey === 'bead' ? 'supplier' : 'supplier_name'
+          const sourceTable = cfg.dbKey === 'bead' ? 'materials' : 'raw_materials'
+          const { rows } = await orgPool.query(
+            `SELECT DISTINCT BTRIM(${sourceColumn}) AS name
+               FROM public.${sourceTable}
+              WHERE COALESCE(BTRIM(${sourceColumn}), '') <> ''
+              ORDER BY name ASC`
+          )
+          sourceRows = rows.map(row => {
+            const name = String(row.name || '').trim()
+            return {
+              sourceId: `name:${supplierKey(name)}`,
+              name,
+              contactPerson: '',
+              email: '',
+              phone: '',
+              address: '',
+              notes: '',
+              platformOrLink: '',
+              materialFocus: '',
+              paymentTerms: '',
+              leadTimeDays: 0,
+              isActive: true,
+            }
+          })
+        }
+
+        let recordsSynced = 0
+        const activeExternalIds = new Set()
+        for (const supplier of sourceRows) {
+          if (!supplier.name) continue
+          const externalId = supplier.externalId || `${cfg.dbKey}:supplier:${supplier.sourceId}`
+          activeExternalIds.add(externalId)
+          const { rows: found } = await centralPool.query(
+            `SELECT *
+               FROM public.suppliers
+              WHERE org_id = $1
+                AND ((external_source = $2 AND external_id = $3) OR lower(name) = lower($4))
+              LIMIT 1`,
+            [orgRow.id, cfg.dbKey, externalId, supplier.name]
+          )
+
+          const values = [
+            supplier.name,
+            supplier.contactPerson,
+            supplier.email,
+            supplier.phone,
+            supplier.address,
+            supplier.notes,
+            supplier.platformOrLink,
+            supplier.materialFocus,
+            supplier.paymentTerms,
+            supplier.leadTimeDays,
+            supplier.isActive,
+            supplier.sourceId,
+            cfg.dbKey,
+            externalId,
+            `${orgRow.name} Sync`,
+          ]
+
+          if (found.length > 0) {
+            const current = found[0]
+            const same =
+              current.name === supplier.name &&
+              (current.contact_person || '') === supplier.contactPerson &&
+              (current.email || '') === supplier.email &&
+              (current.phone || '') === supplier.phone &&
+              (current.address || '') === supplier.address &&
+              (current.notes || '') === supplier.notes &&
+              (current.platform_or_link || '') === supplier.platformOrLink &&
+              (current.material_focus || '') === supplier.materialFocus &&
+              (current.payment_terms || '') === supplier.paymentTerms &&
+              Number(current.lead_time_days ?? 0) === supplier.leadTimeDays &&
+              (current.is_active !== false) === supplier.isActive &&
+              current.source_id === supplier.sourceId &&
+              current.external_source === cfg.dbKey &&
+              current.external_id === externalId &&
+              current.is_deleted === false
+            if (same) continue
+
+            await centralPool.query(
+              `UPDATE public.suppliers
+                  SET name = $1, contact_person = $2, email = $3, phone = $4, address = $5,
+                      notes = $6, platform_or_link = $7, material_focus = $8, payment_terms = $9,
+                      lead_time_days = $10, is_active = $11, source_id = $12,
+                      external_source = $13, external_id = $14, synced_at = NOW(),
+                      is_deleted = FALSE, updated_by = $15
+                WHERE id = $16`,
+              [...values, current.id]
+            )
+          } else {
+            await centralPool.query(
+              `INSERT INTO public.suppliers (
+                 org_id, name, contact_person, email, phone, address, notes,
+                 platform_or_link, material_focus, payment_terms, lead_time_days,
+                 is_active, source_id, external_source, external_id, synced_at,
+                 is_deleted, updated_by
+               )
+               VALUES (
+                 $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                 $13, $14, $15, NOW(), FALSE, $16
+               )`,
+              [orgRow.id, ...values]
+            )
+          }
+          recordsSynced += 1
+          changedTables.add('suppliers')
+        }
+
+        const { rows: centralRows } = await centralPool.query(
+          `SELECT id, external_id
+             FROM public.suppliers
+            WHERE org_id = $1
+              AND external_source = $2
+              AND is_deleted = FALSE`,
+          [orgRow.id, cfg.dbKey]
+        )
+        for (const row of centralRows) {
+          if (!row.external_id || activeExternalIds.has(row.external_id)) continue
+          await centralPool.query(
+            `UPDATE public.suppliers
+                SET is_deleted = TRUE, synced_at = NOW(), updated_by = $1
+              WHERE id = $2`,
+            [`${orgRow.name} Sync`, row.id]
+          )
+          recordsSynced += 1
+          changedTables.add('suppliers')
+        }
+
+        return recordsSynced
       }
 
       await writeSyncLog({

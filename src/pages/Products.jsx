@@ -23,7 +23,7 @@ export default function Products({ products, setProducts, orgs, categories = {},
   const visibleCats = filterOrg === 'All' ? [...new Set(orgs.flatMap(o => categoriesFor(o.name)))] : categoriesFor(filterOrg)
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
-  const PER_PAGE = 10
+  const PER_PAGE = 30
 
   const thresholdFor = (orgName) => {
     const val = parseInt(orgs.find(o => o.name === orgName)?.threshold, 10)

@@ -5,7 +5,7 @@ import {
   RadialBar,
   PolarAngleAxis,
 } from 'recharts'
-import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, peso, netSales, productImage } from '../utils.jsx'
+import { StatusBadge, OrgBadge, ReportIcon, ProductThumb, Pagination, peso, netSales, productImage } from '../utils.jsx'
 import ReportPreview, { buildReport } from '../ReportPreview.jsx'
 import { ORG_HEX } from './OrgSection.jsx'
 import { PageHeader, CardHead, Icon, KpiCard } from '../ui.jsx'
@@ -315,6 +315,8 @@ export default function Reports({ orgs, transactions, products, inventory, custo
   const [period, setPeriod] = useState(null)
   const [previewTitle, setPreviewTitle] = useState(null)
   const [periodHistory, setPeriodHistory] = useState([])
+  const [page, setPage] = useState(1)
+  const PER_PAGE = 30
   const [serverTransactions, setServerTransactions] = useState(null)
   const [comparisonTx, setComparisonTx] = useState([])
   const [reportLoading, setReportLoading] = useState(false)
@@ -364,15 +366,18 @@ export default function Reports({ orgs, transactions, products, inventory, custo
   const pickPeriod = (next) => {
     setPeriod(next)
     setPeriodHistory([])
+    setPage(1)
   }
   const drillPeriod = (next) => {
     setPeriodHistory(history => [...history, period])
     setPeriod(next)
+    setPage(1)
   }
   const goBack = () => {
     if (!periodHistory.length) return
     setPeriod(periodHistory[periodHistory.length - 1])
     setPeriodHistory(history => history.slice(0, -1))
+    setPage(1)
   }
 
   const scopedOrgs = useMemo(
@@ -542,7 +547,9 @@ export default function Reports({ orgs, transactions, products, inventory, custo
   }, [previewTitle, scopedOrgs, filteredTx, orgScope, products, inventory, customers, scopeName, label, settings])
 
   const imgFor = (t) => productImage(products, t.product, t.org)
-  const displayRecentOrders = period?.mode === 'day' ? filteredTx : filteredTx.slice(0, 25)
+  const pageCount = Math.max(1, Math.ceil(filteredTx.length / PER_PAGE))
+  const curPage = Math.min(page, pageCount)
+  const displayRecentOrders = filteredTx.slice((curPage - 1) * PER_PAGE, curPage * PER_PAGE)
   const salesChange = compareValue(summary.net_sales, previousSummary.net_sales)
   const ordersChange = compareValue(summary.orders, previousSummary.orders)
   const unitsChange = compareValue(summary.units, previousSummary.units)
@@ -566,6 +573,7 @@ export default function Reports({ orgs, transactions, products, inventory, custo
           value={orgScope}
           onChange={e => {
             setOrgScope(e.target.value)
+            setPage(1)
             setPeriod(null)
             setPeriodHistory([])
           }}
@@ -769,6 +777,7 @@ export default function Reports({ orgs, transactions, products, inventory, custo
                 </tbody>
               </table>
             </div>
+            <Pagination page={curPage} total={filteredTx.length} perPage={PER_PAGE} onChange={setPage} />
           </div>
 
           <div className="grid grid-cols-3 gap-4 mb-4 items-stretch">

@@ -6,10 +6,15 @@ const clients = new Set()
 let channel = null
 const orgChannels = new Map()
 let orgRealtimeCallback = null
+let centralRealtimeCallback = null
 let reconnectTimer = null
 
 export function setOrgRealtimeHandler(fn) {
   orgRealtimeCallback = fn
+}
+
+export function setCentralRealtimeHandler(fn) {
+  centralRealtimeCallback = fn
 }
 
 export function addSseClient(res, user = null, filterOrgId = null) {
@@ -95,6 +100,11 @@ export function startSupabaseRealtime() {
           }
           if (payload.table === 'notifications' && payload.eventType === 'INSERT' && payload.new) {
             sendNotificationEmailIfEnabled(payload.new).catch(err => console.warn('[realtime mailer]', err.message))
+          }
+          if (centralRealtimeCallback) {
+            Promise.resolve(centralRealtimeCallback(payload)).catch(err => {
+              console.error(`[central realtime ${payload.table}] ${err.message}`)
+            })
           }
         }
       )

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useSwipeToDelete } from '../utils.jsx'
+import { Pagination, useSwipeToDelete } from '../utils.jsx'
 import { formatDateTime, useAppSettings } from '../settings.js'
 
 function NotificationRow({ n, isLast, typeColor, typeBg, typeLabel, settings, onOpen, onRemove }) {
@@ -60,10 +60,15 @@ function NotificationRow({ n, isLast, typeColor, typeBg, typeLabel, settings, on
 
 export default function NotificationsPage({ notifications, setNotifications, setPage, onMarkNotificationRead, onMarkAllRead, onDeleteNotification, onDeleteAllNotifications, openNotification }) {
   const settings = useAppSettings()
+  const [page, setCurrentPage] = useState(1)
+  const PER_PAGE = 30
   const typeColor = (t) => t === 'warning' ? '#d97706' : t === 'success' ? '#16a34a' : 'var(--primary)'
   const typeBg = (t) => t === 'warning' ? '#fef9c3' : t === 'success' ? '#dcfce7' : 'var(--primary-light)'
   const typeLabel = (t) => t === 'warning' ? 'Alert' : t === 'success' ? 'Success' : 'Info'
   const unread = notifications.filter(n => n.unread).length
+  const pageCount = Math.max(1, Math.ceil(notifications.length / PER_PAGE))
+  const curPage = Math.min(page, pageCount)
+  const paged = notifications.slice((curPage - 1) * PER_PAGE, curPage * PER_PAGE)
 
   const removeOne = (e, id) => {
     e?.stopPropagation?.()
@@ -107,11 +112,11 @@ export default function NotificationsPage({ notifications, setNotifications, set
             No notifications yet. Events like new sales, low stock alerts, and staff updates will appear here.
           </div>
         )}
-        {notifications.map((n, i) => (
+        {paged.map((n, i) => (
           <NotificationRow
             key={n.id}
             n={n}
-            isLast={i === notifications.length - 1}
+            isLast={i === paged.length - 1}
             typeColor={typeColor}
             typeBg={typeBg}
             typeLabel={typeLabel}
@@ -121,6 +126,7 @@ export default function NotificationsPage({ notifications, setNotifications, set
           />
         ))}
       </div>
+      <Pagination page={curPage} total={notifications.length} perPage={PER_PAGE} onChange={setCurrentPage} />
     </div>
   )
 }

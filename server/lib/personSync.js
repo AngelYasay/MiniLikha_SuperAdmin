@@ -349,6 +349,13 @@ async function upsertPerson(centralPool, orgRow, dbKey, tableName, person, trigg
       inserted = rows[0].inserted
     }
 
+    if (person.entity === 'staff') {
+      await client.query(
+        'UPDATE public.staff SET name = $1, synced_at = NOW() WHERE id = $2',
+        [person.name, recordId]
+      )
+    }
+
     if (inserted && triggerType !== 'startup') {
       await notifyNewPerson(client, orgRow, person, recordId)
     }

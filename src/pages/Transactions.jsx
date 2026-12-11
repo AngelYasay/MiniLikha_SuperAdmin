@@ -11,7 +11,7 @@ export default function Transactions({ transactions, setTransactions, orgs, prod
   const [showModal, setShowModal] = useState(false)
   const [detailTx, setDetailTx] = useState(null)
   const [confirm, setConfirm] = useState(null)
-  const PER_PAGE = 12
+  const PER_PAGE = 30
 
   const todayStr = () => {
     const d = new Date()

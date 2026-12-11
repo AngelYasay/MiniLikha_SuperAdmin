@@ -20,6 +20,7 @@ const REQUIRED_TABLES = [
   'transactions',
   'transaction_items',
   'staff',
+  'suppliers',
 ]
 
 const REQUIRED_COLUMNS = {
@@ -31,6 +32,7 @@ const REQUIRED_COLUMNS = {
   transactions: ['org_id', 'updated_by', 'external_source', 'external_id'],
   customers: ['org_id', 'org_ids', 'updated_by', 'external_source', 'external_id'],
   staff: ['org_id', 'org_ids', 'updated_by', 'external_source', 'external_id'],
+  suppliers: ['org_id', 'source_id', 'external_source', 'external_id', 'synced_at', 'is_deleted'],
 }
 
 const REQUIRED_INTERNAL_TABLES = [
@@ -705,6 +707,7 @@ export async function runStartupCheck() {
   // Check missing tables/columns OR edited/new SQL migrations & seeds via Postgres
   let needsMigration = false
   let hasChangedSql = false
+  let tableSet = new Set()
   const pgClient = new pg.Client({ connectionString: process.env.SUPABASE_DB_URL, ssl: { rejectUnauthorized: false } })
   try {
     await pgClient.connect()
@@ -713,7 +716,7 @@ export async function runStartupCheck() {
     const { rows: existingTables } = await pgClient.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
     )
-    const tableSet = new Set(existingTables.map(r => r.table_name))
+    tableSet = new Set(existingTables.map(r => r.table_name))
     const { rows: existingInternalTables } = await pgClient.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'minilikha_internal'"
     )
