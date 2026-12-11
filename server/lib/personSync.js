@@ -2,6 +2,7 @@ import pg from 'pg'
 import { PERSON_SYNC_CONFIG } from '../config/personSync.js'
 import { broadcastChange } from './realtime.js'
 import { getAllOrgConfigs } from './supabase.js'
+import { getSyncCentralPool } from './centralDb.js'
 
 const RECONCILIATION_INTERVAL_MS = 60 * 1000
 const PAGE_SIZE = 500
@@ -265,6 +266,55 @@ const PERSON_COLUMNS = {
   ],
 }
 
+function getUpdatableColumns(entity, fieldMap = null) {
+  if (entity === 'staff') {
+    return [
+      'org_id', 'org_ids', 'orgs', 'staff_code', 'name', 'email',
+      'phone', 'address', 'role', 'status', 'employment', 'hired', 'avatar', 'photo',
+      'external_source', 'external_id', 'is_deleted', 'updated_by',
+    ]
+  }
+  const cols = [
+    'org_id', 'org_ids', 'orgs', 'name', 'email', 'phone',
+    'external_source', 'external_id', 'is_deleted', 'updated_by',
+  ]
+  if (fieldMap?.orders) cols.push('orders')
+  if (fieldMap?.total) cols.push('total')
+  if (fieldMap?.lastOrder) cols.push('last_order')
+  return cols
+}
+
+function isPersonUnchanged(existing, values, entity, fieldMap = null) {
+  if (!existing || existing.is_deleted) return false
+  if (String(existing.organization_id || '') !== String(values.organization_id || '')) return false
+  if (String(existing.source_id || '') !== String(values.source_id || '')) return false
+  if (String(existing.external_source || '') !== String(values.external_source || '')) return false
+  if (String(existing.external_id || '') !== String(values.external_id || '')) return false
+  const orgIds = Array.isArray(existing.org_ids) ? existing.org_ids.map(String) : []
+  if (!orgIds.includes(String(values.org_id))) return false
+  if ((existing.name || '') !== (values.name || '')) return false
+  if ((existing.email || '') !== (values.email || '')) return false
+  if ((existing.phone || '') !== (values.phone || '')) return false
+
+  if (entity === 'customers') {
+    if (fieldMap?.orders && Number(existing.orders ?? 0) !== Number(values.orders ?? 0)) return false
+    if (fieldMap?.total && Math.round(Number(existing.total ?? 0) * 100) !== Math.round(Number(values.total ?? 0) * 100)) return false
+    if (fieldMap?.lastOrder && String(existing.last_order || '') !== String(values.last_order || '')) return false
+    return true
+  }
+
+  return (
+    (existing.staff_code || '') === (values.staff_code || '') &&
+    (existing.address || '') === (values.address || '') &&
+    (existing.role || '') === (values.role || '') &&
+    (existing.status || '') === (values.status || '') &&
+    (existing.employment || '') === (values.employment || '') &&
+    (existing.hired || '') === (values.hired || '') &&
+    (existing.avatar || '') === (values.avatar || '') &&
+    (existing.photo || '') === (values.photo || '')
+  )
+}
+
 async function writeSyncLog(client, entry) {
   await client.query(
     `INSERT INTO minilikha_internal.sync_logs
@@ -294,32 +344,39 @@ async function notifyNewPerson(client, orgRow, person, recordId) {
   )
 }
 
-async function upsertPerson(centralPool, orgRow, dbKey, tableName, person, triggerType) {
+async function upsertPerson(centralPool, orgRow, dbKey, tableName, person, triggerType, preloadedMatch = null, fieldMap = null) {
   const values = personValues(dbKey, orgRow, person)
+  if (preloadedMatch && isPersonUnchanged(preloadedMatch, values, person.entity, fieldMap)) {
+    return { recordId: preloadedMatch.id, inserted: false, updated: false }
+  }
   const columns = PERSON_COLUMNS[person.entity]
+  const updateColumns = getUpdatableColumns(person.entity, fieldMap)
   const client = await centralPool.connect()
   let recordId
   let inserted = false
+  let updated = false
   try {
     await client.query('BEGIN')
     const aliases = [person.externalId, person.sourceId]
-    const { rows: matches } = await client.query(
-      `SELECT id
-         FROM public.${person.entity}
-        WHERE (organization_id = $1 AND source_id = $2)
-           OR (external_source = $3 AND external_id = ANY($4::text[]))
-        ORDER BY CASE WHEN organization_id = $1 AND source_id = $2 THEN 0 ELSE 1 END
-        LIMIT 1`,
-      [orgRow.id, person.sourceId, dbKey, aliases]
-    )
+    const matches = preloadedMatch
+      ? [preloadedMatch]
+      : (await client.query(
+          `SELECT *
+             FROM public.${person.entity}
+            WHERE (organization_id = $1 AND source_id = $2)
+               OR (external_source = $3 AND external_id = ANY($4::text[]))
+            ORDER BY CASE WHEN organization_id = $1 AND source_id = $2 THEN 0 ELSE 1 END
+            LIMIT 1`,
+          [orgRow.id, person.sourceId, dbKey, aliases]
+        )).rows
+    if (matches[0] && isPersonUnchanged(matches[0], values, person.entity, fieldMap)) {
+      await client.query('COMMIT')
+      return { recordId: matches[0].id, inserted: false, updated: false }
+    }
     const params = columns.map(column => values[column])
     if (matches[0]) {
-      const updates = columns
-        .filter(column => !['organization_id', 'source_id'].includes(column))
-        .map((column, index) => `${quoteIdentifier(column)} = $${index + 1}`)
-      const updateValues = columns
-        .filter(column => !['organization_id', 'source_id'].includes(column))
-        .map(column => values[column])
+      const updates = updateColumns.map((column, index) => `${quoteIdentifier(column)} = $${index + 1}`)
+      const updateValues = updateColumns.map(column => values[column])
       updateValues.push(matches[0].id)
       const { rows } = await client.query(
         `UPDATE public.${person.entity}
@@ -329,14 +386,13 @@ async function upsertPerson(centralPool, orgRow, dbKey, tableName, person, trigg
           RETURNING id`,
         [...updateValues, orgRow.id, person.sourceId]
       )
-      recordId = rows[0].id
+      recordId = rows[0]?.id || matches[0].id
+      updated = true
     } else {
       const insertColumns = [...columns, 'synced_at']
       const placeholders = insertColumns.map((_, index) => `$${index + 1}`)
       const insertValues = [...params, new Date()]
-      const assignments = columns
-        .filter(column => !['organization_id', 'source_id'].includes(column))
-        .map(column => `${quoteIdentifier(column)} = EXCLUDED.${quoteIdentifier(column)}`)
+      const assignments = updateColumns.map(column => `${quoteIdentifier(column)} = EXCLUDED.${quoteIdentifier(column)}`)
       assignments.push('synced_at = NOW()')
       const { rows } = await client.query(
         `INSERT INTO public.${person.entity} (${insertColumns.map(quoteIdentifier).join(', ')})
@@ -347,9 +403,10 @@ async function upsertPerson(centralPool, orgRow, dbKey, tableName, person, trigg
       )
       recordId = rows[0].id
       inserted = rows[0].inserted
+      updated = !inserted
     }
 
-    if (person.entity === 'staff') {
+    if (person.entity === 'staff' && (inserted || updated)) {
       await client.query(
         'UPDATE public.staff SET name = $1, synced_at = NOW() WHERE id = $2',
         [person.name, recordId]
@@ -359,15 +416,17 @@ async function upsertPerson(centralPool, orgRow, dbKey, tableName, person, trigg
     if (inserted && triggerType !== 'startup') {
       await notifyNewPerson(client, orgRow, person, recordId)
     }
-    await writeSyncLog(client, {
-      organizationId: orgRow.id,
-      organizationName: orgRow.name,
-      entity: person.entity,
-      sourceTable: tableName,
-      sourceId: person.sourceId,
-      action: inserted ? 'insert' : 'upsert',
-      details: { triggerType },
-    })
+    if (inserted || updated) {
+      await writeSyncLog(client, {
+        organizationId: orgRow.id,
+        organizationName: orgRow.name,
+        entity: person.entity,
+        sourceTable: tableName,
+        sourceId: person.sourceId,
+        action: inserted ? 'insert' : 'upsert',
+        details: { triggerType },
+      })
+    }
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK').catch(rollbackError => console.error('[person sync rollback]', rollbackError.message))
@@ -376,16 +435,18 @@ async function upsertPerson(centralPool, orgRow, dbKey, tableName, person, trigg
     client.release()
   }
 
-  broadcastChange(person.entity, inserted ? 'INSERT' : 'UPDATE', {
-    recordId,
-    orgId: orgRow.id,
-    orgIds: [orgRow.id],
-    updatedBy: `${orgRow.name} Sync`,
-  })
+  if (inserted || updated) {
+    broadcastChange(person.entity, inserted ? 'INSERT' : 'UPDATE', {
+      recordId,
+      orgId: orgRow.id,
+      orgIds: [orgRow.id],
+      updatedBy: `${orgRow.name} Sync`,
+    })
+  }
   if (inserted && triggerType !== 'startup') {
     broadcastChange('notifications', 'INSERT', { orgId: orgRow.id, orgIds: [orgRow.id] })
   }
-  return { recordId, inserted }
+  return { recordId, inserted, updated }
 }
 
 async function softDeletePerson(centralPool, orgRow, dbKey, sourceId, sourceTable, entities = ['staff', 'customers']) {
@@ -492,11 +553,33 @@ async function reconcileMissingRows(centralPool, orgRow, dbKey, tableName, entit
   return deleted
 }
 
+async function loadExistingBySource(centralPool, orgRow, dbKey) {
+  const result = { staff: new Map(), customers: new Map(), activeOther: { staff: new Set(), customers: new Set() } }
+  for (const entity of ['staff', 'customers']) {
+    const { rows } = await centralPool.query(
+      `SELECT *
+         FROM public.${entity}
+        WHERE organization_id = $1
+           OR (external_source = $2 AND external_id IS NOT NULL)`,
+      [orgRow.id, dbKey]
+    )
+    for (const row of rows) {
+      if (row.source_id != null) result[entity].set(`src:${row.source_id}`, row)
+      if (row.external_id != null) result[entity].set(`ext:${row.external_id}`, row)
+      if (!row.is_deleted) {
+        if (row.source_id != null) result.activeOther[entity].add(String(row.source_id))
+        if (row.external_id != null) result.activeOther[entity].add(String(row.external_id))
+      }
+    }
+  }
+  return result
+}
+
 async function syncOrganizationPeople(dbKey, triggerType) {
   const configured = getOrgConfig(dbKey)
   if (!configured.connection.dbUrl) throw new Error(`Connection string missing for ${configured.orgName}.`)
   const sourcePool = getPool(configured.connection.dbUrl)
-  const centralPool = getPool(process.env.SUPABASE_DB_URL)
+  const centralPool = getSyncCentralPool(dbKey)
   let orgRow = null
   const activeByEntity = { staff: new Set(), customers: new Set() }
   let recordsSynced = 0
@@ -504,6 +587,7 @@ async function syncOrganizationPeople(dbKey, triggerType) {
 
   try {
     orgRow = await findOrganization(centralPool, dbKey, configured.orgName)
+    const preloaded = await loadExistingBySource(centralPool, orgRow, dbKey)
     for (const [tableName, source] of tables) {
       const rows = await getSourceRows(sourcePool, tableName, source)
       for (const row of rows) {
@@ -515,11 +599,17 @@ async function syncOrganizationPeople(dbKey, triggerType) {
             currentEntity = person.entity
             currentSourceId = person.sourceId
             activeByEntity[person.entity].add(person.sourceId)
-            const result = await upsertPerson(centralPool, orgRow, dbKey, tableName, person, triggerType)
-            if (result.inserted) recordsSynced += 1
+            const map = preloaded[person.entity]
+            const existing = map.get(`src:${person.sourceId}`) || map.get(`ext:${person.externalId}`) || map.get(`ext:${person.sourceId}`) || null
+            const fieldMap = source.fieldMap?.[person.entity] || null
+            const result = await upsertPerson(centralPool, orgRow, dbKey, tableName, person, triggerType, existing, fieldMap)
+            if (result.inserted || result.updated) recordsSynced += 1
             if (source.roleColumn) {
               const otherEntity = person.entity === 'staff' ? 'customers' : 'staff'
-              recordsSynced += await softDeletePerson(centralPool, orgRow, dbKey, person.sourceId, tableName, [otherEntity])
+              const otherActive = preloaded.activeOther[otherEntity]
+              if (otherActive.has(person.sourceId) || otherActive.has(person.externalId)) {
+                recordsSynced += await softDeletePerson(centralPool, orgRow, dbKey, person.sourceId, tableName, [otherEntity])
+              }
             }
           }
         } catch (error) {
@@ -533,7 +623,7 @@ async function syncOrganizationPeople(dbKey, triggerType) {
             status: 'failed',
             details: { triggerType },
             errorMessage: error.message,
-          }).catch(logError => console.error(`[person sync ${orgRow.name}] Failed to persist row error log: ${logError.message}`))
+          }).catch(logError => console.error(`[person sync ${orgRow?.name || configured.orgName}] Failed to persist row error log: ${logError.message}`))
           throw error
         }
       }
@@ -552,23 +642,25 @@ async function syncOrganizationPeople(dbKey, triggerType) {
         )
       }
     }
-    await writeSyncLog(centralPool, {
-      organizationId: orgRow.id,
-      organizationName: orgRow.name,
-      action: 'reconcile',
-      status: 'success',
-      details: { triggerType, recordsSynced },
-    })
+    if (recordsSynced > 0 || triggerType === 'manual') {
+      await writeSyncLog(centralPool, {
+        organizationId: orgRow.id,
+        organizationName: orgRow.name,
+        action: 'reconcile',
+        status: 'success',
+        details: { triggerType, recordsSynced },
+      })
+    }
     return { dbKey, organization: orgRow.name, recordsSynced }
   } catch (error) {
     await writeSyncLog(centralPool, {
-      organizationId: orgRow.id,
-      organizationName: orgRow.name,
+      organizationId: orgRow?.id || null,
+      organizationName: orgRow?.name || configured.orgName,
       action: 'reconcile',
       status: 'failed',
       details: { triggerType },
       errorMessage: error.message,
-    }).catch(logError => console.error(`[person sync ${orgRow.name}] Failed to persist error log: ${logError.message}`))
+    }).catch(logError => console.error(`[person sync ${orgRow?.name || configured.orgName}] Failed to persist error log: ${logError.message}`))
     throw error
   }
 }
@@ -596,7 +688,7 @@ export async function handlePersonRealtimeChange(dbKey, payload) {
   const source = getSourceConfig(dbKey, tableName)
   if (!source) return
   const orgConfig = getOrgConfig(dbKey)
-  const centralPool = getPool(process.env.SUPABASE_DB_URL)
+  const centralPool = getSyncCentralPool(dbKey)
   const eventType = String(payload.eventType || '').toUpperCase()
   let orgRow = null
   let sourceId = payload?.new?.[source.idColumn] ?? payload?.old?.[source.idColumn] ?? null
@@ -629,7 +721,7 @@ export async function handlePersonRealtimeChange(dbKey, payload) {
     const people = entitiesForRow(dbKey, tableName, row)
     for (const person of people) {
       sourceId = person.sourceId
-      await upsertPerson(centralPool, orgRow, dbKey, tableName, person, 'realtime')
+      await upsertPerson(centralPool, orgRow, dbKey, tableName, person, 'realtime', null, source.fieldMap?.[person.entity] || null)
       if (source.roleColumn) {
         const otherEntity = person.entity === 'staff' ? 'customers' : 'staff'
         await softDeletePerson(centralPool, orgRow, dbKey, person.sourceId, tableName, [otherEntity])

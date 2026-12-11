@@ -1,4 +1,5 @@
-import { deleteStorageFileByUrl, ensureSupabase, fetchAllRows, uploadDataUrlIfNeeded } from '../lib/supabase.js'
+import { deleteStorageFileByUrl, ensureSupabase, uploadDataUrlIfNeeded } from '../lib/supabase.js'
+import { queryCentral } from '../lib/internalDb.js'
 import { broadcastChange } from '../lib/realtime.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
 import { mapStaff } from '../utils/mappers.js'
@@ -6,16 +7,18 @@ import { assertValidUuid, logActivity, resolveOrgList } from '../utils/helpers.j
 
 export async function listStaff(req, res, next) {
   try {
-    const sb = ensureSupabase()
     const allowed = !isSuperAdmin(req.user) ? [...getUserOrgIds(req.user)] : null
     if (allowed && allowed.length === 0) return res.json({ staff: [] })
     const filterOrgId = req.query?.orgId ? String(req.query.orgId).trim() : null
-    const data = await fetchAllRows(() => {
-      let q = sb.from('staff').select('*').eq('is_deleted', false).order('created_at', { ascending: true })
-      if (allowed) q = q.overlaps('org_ids', allowed)
-      if (filterOrgId) q = q.contains('org_ids', [filterOrgId])
-      return q
-    })
+    const data = await queryCentral(
+      `SELECT *
+         FROM public.staff
+        WHERE is_deleted = FALSE
+          AND ($1::uuid[] IS NULL OR org_ids && $1::uuid[] OR org_id = ANY($1::uuid[]))
+          AND ($2::text IS NULL OR org_id::text = $2 OR $2 = ANY(org_ids::text[]))
+        ORDER BY created_at ASC`,
+      [allowed, filterOrgId]
+    )
     res.json({ staff: data.map(mapStaff) })
   } catch (err) {
     next(err)

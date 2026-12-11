@@ -1,4 +1,5 @@
 import { deleteStorageFileByUrl, ensureSupabase, fetchAllRows, uploadDataUrlIfNeeded } from '../lib/supabase.js'
+import { queryCentral } from '../lib/internalDb.js'
 import { broadcastChange } from '../lib/realtime.js'
 import { pushChangeToOrgDb } from '../lib/orgSync.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
@@ -45,21 +46,25 @@ function makeInventoryHandlers(tableName, mapper, defaultUnit, prefix) {
         if (allowed && allowed.length === 0) return res.json({ items: [] })
         const filterOrgId = req.query?.orgId ? String(req.query.orgId).trim() : null
 
-        const data = await fetchAllRows(() => {
-          let q = sb.from(tableName).select('*').order('created_at', { ascending: false })
-          if (allowed) q = q.in('org_id', allowed)
-          if (filterOrgId) q = q.eq('org_id', filterOrgId)
-          return q
-        })
+        const data = await queryCentral(
+          `SELECT *
+             FROM public.${tableName}
+            WHERE ($1::uuid[] IS NULL OR org_id = ANY($1::uuid[]))
+              AND ($2::text IS NULL OR org_id::text = $2)
+            ORDER BY created_at DESC`,
+          [allowed, filterOrgId]
+        )
         const items = data.map(mapper)
 
         if (!isMaterial) {
-          const prods = await fetchAllRows(() => {
-            let q = sb.from('products').select('*').order('created_at', { ascending: false })
-            if (allowed) q = q.in('org_id', allowed)
-            if (filterOrgId) q = q.eq('org_id', filterOrgId)
-            return q
-          })
+          const prods = await queryCentral(
+            `SELECT *
+               FROM public.products
+              WHERE ($1::uuid[] IS NULL OR org_id = ANY($1::uuid[]))
+                AND ($2::text IS NULL OR org_id::text = $2)
+              ORDER BY created_at DESC`,
+            [allowed, filterOrgId]
+          )
           const trackedKeys = new Set(items.map(i => `${i.org}::${i.sku || i.name}`))
           for (const p of prods) {
             const key = `${p.org_name}::${p.sku || p.name}`

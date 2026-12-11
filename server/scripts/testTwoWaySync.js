@@ -2,7 +2,7 @@ import dotenv from 'dotenv'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import jwt from 'jsonwebtoken'
-import { ensureSupabase } from '../lib/supabase.js'
+import { queryCentral } from '../lib/centralDb.js'
 import {
   closeInternalPool,
   deleteInternalActivityLogsMatching,
@@ -100,7 +100,6 @@ async function run() {
   console.log('\n=== MiniLikha Two-Way Sync & Org-Scoping Verification ===')
   console.log('Target API:', API_BASE)
 
-  const sb = ensureSupabase()
   const secret = process.env.JWT_SECRET
   if (!secret) throw new Error('JWT_SECRET missing')
 
@@ -108,7 +107,7 @@ async function run() {
   const adminName = [admin.first_name, admin.last_name].filter(Boolean).join(' ') || 'Super Admin'
   const superToken = jwt.sign({ sub: admin.id, email: admin.email, name: adminName, role: 'Super Admin' }, secret, { expiresIn: '1h' })
 
-  const { data: orgRows } = await sb.from('organizations').select('*').order('created_at')
+  const orgRows = await queryCentral('SELECT * FROM public.organizations ORDER BY created_at ASC')
   const targetOrgs = orgRows.filter(o => ['Bead Charms', 'Crochet Products', 'Clay Figurines'].includes(o.name))
   if (targetOrgs.length !== 3) throw new Error(`Expected 3 orgs, got ${targetOrgs.length}`)
 
@@ -149,7 +148,10 @@ async function run() {
 
     const beadOrg = targetOrgs.find(o => o.name === 'Bead Charms')
     const clayOrg = targetOrgs.find(o => o.name === 'Clay Figurines')
-    const { data: claySampleProd } = await sb.from('products').select('id').eq('org_id', clayOrg.id).limit(1).single()
+    const [claySampleProd] = await queryCentral(
+      'SELECT id FROM public.products WHERE org_id = $1 LIMIT 1',
+      [clayOrg.id]
+    )
     const crossOrgAttempt = await apiReq('PUT', `/products/${claySampleProd.id}`, orgTokens.get(beadOrg.id).token, { name: 'Hack' })
     record('Guards', '403 cross-org deny', crossOrgAttempt.status === 403, `status=${crossOrgAttempt.status}`)
 
@@ -206,7 +208,10 @@ async function run() {
         const ev2 = await superSse.waitFor(e => e.table === 'products' && e.eventType === 'UPDATE' && e.recordId === prodId && e.updatedBy === orgActor)
         superSse.clear()
         const directActor = `${org.name} DirectDB`
-        await sb.from('products').update({ retail: 249, updated_by: directActor }).eq('id', prodId)
+        await queryCentral(
+          'UPDATE public.products SET retail = $1, updated_by = $2 WHERE id = $3',
+          [249, directActor, prodId]
+        )
         const evDirect = await superSse.waitFor(e => e.table === 'products' && e.eventType === 'UPDATE' && e.recordId === prodId && e.updatedBy === directActor)
         const ok = r1.status === 200 && r2.status === 200 && Boolean(ev1) && Boolean(ev2) && Boolean(evDirect)
         record(org.name, 'products', ok, `200/200, SA->Org=${Boolean(ev1)}, Org->SA=${Boolean(ev2)}, DirectDB->SA=${Boolean(evDirect)}`)
@@ -328,6 +333,6 @@ async function run() {
 }
 
 run().catch(err => {
-  console.error('\n[FAIL] Two-way sync test error:', err)
+  console.error('\n[FAIL] Two-way sync test error:', err.stack || err)
   process.exit(1)
 })

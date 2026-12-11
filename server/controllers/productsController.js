@@ -1,4 +1,5 @@
 import { deleteStorageFileByUrl, ensureSupabase, fetchAllRows, uploadDataUrlIfNeeded } from '../lib/supabase.js'
+import { queryCentral } from '../lib/internalDb.js'
 import { broadcastChange } from '../lib/realtime.js'
 import { fetchOrgProductDetails, pushChangeToOrgDb } from '../lib/orgSync.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
@@ -11,12 +12,14 @@ export async function listProducts(req, res, next) {
     const allowed = !isSuperAdmin(req.user) ? [...getUserOrgIds(req.user)] : null
     if (allowed && allowed.length === 0) return res.json({ products: [] })
     const filterOrgId = req.query?.orgId ? String(req.query.orgId).trim() : null
-    const data = await fetchAllRows(() => {
-      let q = sb.from('products').select('*').order('created_at', { ascending: false })
-      if (allowed) q = q.in('org_id', allowed)
-      if (filterOrgId) q = q.eq('org_id', filterOrgId)
-      return q
-    })
+    const data = await queryCentral(
+      `SELECT *
+         FROM public.products
+        WHERE ($1::uuid[] IS NULL OR org_id = ANY($1::uuid[]))
+          AND ($2::text IS NULL OR org_id::text = $2)
+        ORDER BY created_at DESC`,
+      [allowed, filterOrgId]
+    )
     res.json({ products: data.map(mapProduct) })
   } catch (err) {
     next(err)
@@ -197,20 +200,23 @@ export async function deleteProduct(req, res, next) {
 
 export async function listCategories(req, res, next) {
   try {
-    const sb = ensureSupabase()
     const allowed = !isSuperAdmin(req.user) ? [...getUserOrgIds(req.user)] : null
     if (allowed && allowed.length === 0) return res.json({ categories: {}, items: [] })
     const [data, prodCats] = await Promise.all([
-      fetchAllRows(() => {
-        let q = sb.from('product_categories').select('*').order('name', { ascending: true })
-        if (allowed) q = q.in('org_id', allowed)
-        return q
-      }),
-      fetchAllRows(() => {
-        let q = sb.from('products').select('org_id, org_name, category')
-        if (allowed) q = q.in('org_id', allowed)
-        return q
-      }),
+      queryCentral(
+        `SELECT *
+           FROM public.product_categories
+          WHERE ($1::uuid[] IS NULL OR org_id = ANY($1::uuid[]))
+          ORDER BY name ASC`,
+        [allowed]
+      ),
+      queryCentral(
+        `SELECT DISTINCT org_name, category
+           FROM public.products
+          WHERE ($1::uuid[] IS NULL OR org_id = ANY($1::uuid[]))
+            AND COALESCE(category, '') <> ''`,
+        [allowed]
+      ),
     ])
 
     const grouped = {}

@@ -116,45 +116,21 @@ export default function App() {
     } catch {}
   }, [])
 
-  const loadAllData = useCallback(async (applyLanding = false, { silent = false } = {}) => {
+  const loadAllData = useCallback(async (applyLanding = false, { silent = false, includeSecondary = false } = {}) => {
     if (!silent) setLoadingData(true)
     try {
-      const [
-        orgsRes,
-        prodsRes,
-        catsRes,
-        invRes,
-        matRes,
-        custRes,
-        txRes,
-        staffRes,
-        suppliersRes,
-        notifRes,
-        settingsRes,
-      ] = await Promise.all([
-        orgsApi.list(),
-        productsApi.list(),
-        categoriesApi.list(),
-        inventoryApi.list(),
-        materialsApi.list(),
-        customersApi.list(),
-        transactionsApi.list(),
-        staffApi.list(),
-        suppliersApi.list(),
-        notificationsApi.list(),
-        loadSettings(),
-      ])
+      const orgsRes = await orgsApi.list()
+      const prodsRes = await productsApi.list()
+      const invRes = await inventoryApi.list()
+      const matRes = await materialsApi.list()
+      const txRes = await transactionsApi.list({ summary: true })
+      const settingsRes = await loadSettings()
 
       setOrgs(orgsRes.organizations || [])
       setProducts(prodsRes.products || [])
-      setCategories(catsRes.categories || {})
       setInventory(invRes.items || [])
       setMaterials(matRes.items || [])
-      setCustomers(custRes.customers || [])
       setTransactions(txRes.transactions || [])
-      setStaff(staffRes.staff || [])
-      setSuppliers(suppliersRes.suppliers || [])
-      setNotifications(notifRes.notifications || [])
 
       if (settingsRes.profile) {
         setAccount(settingsRes.profile)
@@ -167,6 +143,29 @@ export default function App() {
         }
       }
       setActivityLogs(settingsRes.activityLogs || [])
+
+      const loadSecondary = async () => {
+        const [catsRes, custRes, staffRes, suppliersRes, notifRes] = await Promise.all([
+          categoriesApi.list(),
+          customersApi.list(),
+          staffApi.list(),
+          suppliersApi.list(),
+          notificationsApi.list(),
+        ])
+        setCategories(catsRes.categories || {})
+        setCustomers(custRes.customers || [])
+        setStaff(staffRes.staff || [])
+        setSuppliers(suppliersRes.suppliers || [])
+        setNotifications(notifRes.notifications || [])
+      }
+
+      if (includeSecondary) {
+        await loadSecondary()
+      } else {
+        void loadSecondary().catch(err => {
+          showToast({ msg: err.message || 'Some workspace data loaded slowly. Please refresh.', type: 'error' })
+        })
+      }
     } catch (err) {
       if (!silent) showToast({ msg: err.message || 'Failed to load workspace data.', type: 'error' })
     } finally {
@@ -360,7 +359,7 @@ export default function App() {
   const handleSyncNow = async () => {
     try {
       await syncApi.syncNow()
-      await loadAllData(false, { silent: true })
+      await loadAllData(false, { silent: true, includeSecondary: true })
       showToast({ msg: 'Synced latest data from all organizations.', type: 'success' })
     } catch (err) {
       showToast({ msg: err.message || 'Sync failed.', type: 'error' })

@@ -1,5 +1,5 @@
-import { deleteStorageFileByUrl, ensureSupabase, fetchAllRows, normalizeOrgDbKey, uploadDataUrlIfNeeded } from '../lib/supabase.js'
-import { getInternalAppSettingByKey, updateInternalAppSettingKeyById } from '../lib/internalDb.js'
+import { deleteStorageFileByUrl, ensureSupabase, normalizeOrgDbKey, uploadDataUrlIfNeeded } from '../lib/supabase.js'
+import { getInternalAppSettingByKey, queryCentral, updateInternalAppSettingKeyById } from '../lib/internalDb.js'
 import { broadcastChange } from '../lib/realtime.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
 import { mapOrg } from '../utils/mappers.js'
@@ -10,11 +10,13 @@ export async function listOrganizations(req, res, next) {
     const sb = ensureSupabase()
     const allowed = !isSuperAdmin(req.user) ? [...getUserOrgIds(req.user)] : null
     if (allowed && allowed.length === 0) return res.json({ organizations: [] })
-    const data = await fetchAllRows(() => {
-      let q = sb.from('organizations').select('*').order('created_at', { ascending: true })
-      if (allowed) q = q.in('id', allowed)
-      return q
-    })
+    const data = await queryCentral(
+      `SELECT *
+         FROM public.organizations
+        WHERE $1::uuid[] IS NULL OR id = ANY($1::uuid[])
+        ORDER BY created_at ASC`,
+      [allowed]
+    )
     res.json({ organizations: data.map(mapOrg) })
   } catch (err) {
     next(err)

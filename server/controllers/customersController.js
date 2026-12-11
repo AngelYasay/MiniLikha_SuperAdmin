@@ -1,4 +1,5 @@
-import { ensureSupabase, fetchAllRows } from '../lib/supabase.js'
+import { ensureSupabase } from '../lib/supabase.js'
+import { queryCentral } from '../lib/internalDb.js'
 import { broadcastChange } from '../lib/realtime.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
 import { mapCustomer } from '../utils/mappers.js'
@@ -6,16 +7,18 @@ import { assertValidUuid, logActivity, resolveOrgList } from '../utils/helpers.j
 
 export async function listCustomers(req, res, next) {
   try {
-    const sb = ensureSupabase()
     const allowed = !isSuperAdmin(req.user) ? [...getUserOrgIds(req.user)] : null
     if (allowed && allowed.length === 0) return res.json({ customers: [] })
     const filterOrgId = req.query?.orgId ? String(req.query.orgId).trim() : null
-    const data = await fetchAllRows(() => {
-      let q = sb.from('customers').select('*').eq('is_deleted', false).order('created_at', { ascending: false })
-      if (allowed) q = q.overlaps('org_ids', allowed)
-      if (filterOrgId) q = q.contains('org_ids', [filterOrgId])
-      return q
-    })
+    const data = await queryCentral(
+      `SELECT *
+         FROM public.customers
+        WHERE is_deleted = FALSE
+          AND ($1::uuid[] IS NULL OR org_ids && $1::uuid[] OR org_id = ANY($1::uuid[]))
+          AND ($2::text IS NULL OR org_id::text = $2 OR $2 = ANY(org_ids::text[]))
+        ORDER BY created_at DESC`,
+      [allowed, filterOrgId]
+    )
     res.json({ customers: data.map(mapCustomer) })
   } catch (err) {
     next(err)

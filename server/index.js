@@ -25,6 +25,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js'
 import { getUserOrgIds, isSuperAdmin, pruneInMemorySessions, verifyActiveSession } from './middleware/auth.js'
 import { pruneRecoveryAttempts } from './lib/recoveryRateLimit.js'
 import { getSupabase } from './lib/supabase.js'
+import { closeCentralPool, queryCentral } from './lib/centralDb.js'
 import { runStartupCheck } from './lib/startupCheck.js'
 import { addSseClient, setCentralRealtimeHandler, setOrgRealtimeHandler, startSupabaseRealtime } from './lib/realtime.js'
 import { startCodeAndDbAutoSync } from './lib/autoSync.js'
@@ -187,9 +188,22 @@ async function boot() {
   const server = app.listen(PORT, HOST, () => {
     console.log(`MiniLikha API server listening on http://${HOST}:${PORT}`)
   })
+  server.on('error', (err) => {
+    console.error('[server listen error]', err.message)
+    process.exit(1)
+  })
   server.requestTimeout = 120000
   server.keepAliveTimeout = 65000
   server.headersTimeout = 66000
+  void queryCentral('SELECT 1').catch(err => console.warn('[central database warmup]', err.message))
+
+  const shutdown = async () => {
+    server.close(() => {})
+    await closeCentralPool().catch(() => {})
+    process.exit(0)
+  }
+  process.once('SIGINT', shutdown)
+  process.once('SIGTERM', shutdown)
 
   try {
     await runStartupCheck()
@@ -209,6 +223,9 @@ async function boot() {
 
       const row = payload.new && Object.keys(payload.new).length > 0 ? payload.new : null
       const oldRow = payload.old && Object.keys(payload.old).length > 0 ? payload.old : null
+      const actor = String((row || oldRow)?.updated_by || '').trim()
+      if (/(-sync|\bsync)$/i.test(actor)) return
+
       await pushChangeToOrgDb({
         tableName: payload.table,
         action: eventType,

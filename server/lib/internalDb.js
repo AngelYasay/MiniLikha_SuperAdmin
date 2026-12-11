@@ -1,40 +1,35 @@
-import pg from 'pg'
-import { loadEnvFiles } from './supabase.js'
+import { closeCentralPool, queryCentral as queryCentralDirect } from './centralDb.js'
 
 let internalPool = null
 
 function getInternalPool() {
   if (!internalPool) {
-    loadEnvFiles(false)
-    const dbUrl = String(process.env.SUPABASE_DB_URL || '').trim()
-    if (!dbUrl) {
-      const err = new Error('SUPABASE_DB_URL is required to access minilikha_internal tables.')
-      err.status = 503
-      throw err
+    internalPool = {
+      async query(sql, params = []) {
+        const rows = await queryCentralDirect(sql, params)
+        return { rows }
+      },
     }
-    internalPool = new pg.Pool({
-      connectionString: dbUrl,
-      ssl: { rejectUnauthorized: false },
-      max: 6,
-    })
-    internalPool.on('error', (err) => {
-      console.warn('[internalDb pool]', err.message)
-    })
   }
   return internalPool
 }
 
-export async function closeInternalPool() {
-  if (!internalPool) return
-  const pool = internalPool
-  internalPool = null
-  await pool.end().catch(() => {})
+export async function queryCentral(sql, params = []) {
+  const pool = getInternalPool()
+  const { rows } = await pool.query(sql, params)
+  return rows
 }
 
-export async function listInternalNotifications() {
+export async function closeInternalPool() {
+  internalPool = null
+  await closeCentralPool()
+}
+
+export async function listInternalNotifications(limit = 100) {
   const pool = getInternalPool()
   const { rows } = await pool.query(
-    'SELECT * FROM minilikha_internal.notifications ORDER BY created_at DESC'
+    'SELECT * FROM minilikha_internal.notifications ORDER BY created_at DESC LIMIT $1',
+    [limit]
   )
   return rows
 }

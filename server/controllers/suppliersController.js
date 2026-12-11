@@ -1,4 +1,5 @@
-import { ensureSupabase, fetchAllRows } from '../lib/supabase.js'
+import { ensureSupabase } from '../lib/supabase.js'
+import { queryCentral } from '../lib/internalDb.js'
 import { broadcastChange } from '../lib/realtime.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
 import { mapSupplier } from '../utils/mappers.js'
@@ -6,7 +7,6 @@ import { assertValidUuid, logActivity } from '../utils/helpers.js'
 
 export async function listSuppliers(req, res, next) {
   try {
-    const sb = ensureSupabase()
     const allowed = !isSuperAdmin(req.user) ? [...getUserOrgIds(req.user)] : null
     if (allowed && allowed.length === 0) return res.json({ suppliers: [] })
     const filterOrgId = req.query?.orgId ? String(req.query.orgId).trim() : null
@@ -15,12 +15,15 @@ export async function listSuppliers(req, res, next) {
       assertOrgAccess(req.user, filterOrgId)
     }
 
-    const data = await fetchAllRows(() => {
-      let query = sb.from('suppliers').select('*').eq('is_deleted', false).order('name', { ascending: true })
-      if (allowed) query = query.in('org_id', allowed)
-      if (filterOrgId) query = query.eq('org_id', filterOrgId)
-      return query
-    })
+    const data = await queryCentral(
+      `SELECT *
+         FROM public.suppliers
+        WHERE is_deleted = FALSE
+          AND ($1::uuid[] IS NULL OR org_id = ANY($1::uuid[]))
+          AND ($2::text IS NULL OR org_id::text = $2)
+        ORDER BY name ASC`,
+      [allowed, filterOrgId]
+    )
     res.json({ suppliers: data.map(mapSupplier) })
   } catch (err) {
     next(err)

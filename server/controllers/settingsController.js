@@ -48,11 +48,9 @@ function assembleSettingsPayload(rows = []) {
 
 export async function getSettings(req, res, next) {
   try {
-    const [user, settingRows, logs] = await Promise.all([
-      getInternalAdminUserById(req.user.sub),
-      listInternalAppSettings(),
-      listInternalActivityLogs(200),
-    ])
+    const user = await getInternalAdminUserById(req.user.sub)
+    const settingRows = await listInternalAppSettings()
+    const logs = await listInternalActivityLogs(200)
 
     res.json({
       profile: mapAdmin(user),

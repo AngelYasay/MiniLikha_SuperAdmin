@@ -10,6 +10,7 @@ import {
   mirrorOrgImageToStorage,
 } from './supabase.js'
 import { broadcastChange } from './realtime.js'
+import { getSyncCentralPool } from './centralDb.js'
 
 const SYNC_INTERVAL_MS = 30000
 let syncTimer = null
@@ -38,7 +39,7 @@ function getPgPool(connectionString) {
   if (!pgPools.has(connectionString)) {
     const pool = new pg.Pool({
       connectionString,
-      max: 3,
+      max: 2,
       idleTimeoutMillis: 60000,
       connectionTimeoutMillis: 10000,
       ssl: { rejectUnauthorized: false },
@@ -450,43 +451,89 @@ async function upsertOrgStaff(centralClient, orgRow, member, changedTables) {
   return 1
 }
 
-async function upsertTransaction(centralClient, orgRow, tx, changedTables) {
-  const { rows: custRow } = await centralClient.query(
-    'SELECT id FROM public.customers WHERE lower(email) = lower($1) OR lower(name) = lower($2) LIMIT 1',
-    [tx.customerEmail || '', tx.customerName || '']
+async function loadCustomerLookup(centralClient) {
+  const { rows } = await centralClient.query(
+    'SELECT id, email, name FROM public.customers WHERE is_deleted = FALSE'
   )
-  const { rows: found } = await centralClient.query(
-    `SELECT * FROM public.transactions
-      WHERE org_id = $1 AND ((external_source = $2 AND external_id = $3) OR invoice_no = $4)
-      LIMIT 1`,
-    [orgRow.id, tx.externalSource, tx.externalId, tx.invoiceNo]
-  )
+  const byEmail = new Map()
+  const byName = new Map()
+  for (const r of rows) {
+    const e = String(r.email || '').trim().toLowerCase()
+    const n = String(r.name || '').trim().toLowerCase()
+    if (e && !byEmail.has(e)) byEmail.set(e, r.id)
+    if (n && !byName.has(n)) byName.set(n, r.id)
+  }
+  return { byEmail, byName }
+}
+
+async function upsertTransaction(centralClient, orgRow, tx, changedTables, existingRows = null, custLookup = null) {
+  let resolvedCustId = null
+  if (custLookup) {
+    const emailKey = String(tx.customerEmail || '').trim().toLowerCase()
+    const nameKey = String(tx.customerName || '').trim().toLowerCase()
+    resolvedCustId = (emailKey && custLookup.byEmail.get(emailKey)) || (nameKey && custLookup.byName.get(nameKey)) || null
+  } else {
+    const { rows: custRow } = await centralClient.query(
+      'SELECT id FROM public.customers WHERE lower(email) = lower($1) OR lower(name) = lower($2) LIMIT 1',
+      [tx.customerEmail || '', tx.customerName || '']
+    )
+    resolvedCustId = custRow[0]?.id || null
+  }
+  const existing = existingRows?.get(String(tx.externalId)) || existingRows?.get(`inv:${tx.invoiceNo}`)
+  const { rows: found } = existing
+    ? { rows: [existing] }
+    : await centralClient.query(
+        `SELECT * FROM public.transactions
+          WHERE org_id = $1 AND ((external_source = $2 AND external_id = $3) OR invoice_no = $4)
+          LIMIT 1`,
+        [orgRow.id, tx.externalSource, tx.externalId, tx.invoiceNo]
+      )
 
   if (found.length > 0) {
     const cur = found[0]
     const dateOnly = value => value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10)
     const same =
+      cur.invoice_no === tx.invoiceNo &&
       cur.status === tx.status &&
       Number(cur.amount) === Number(tx.amount) &&
       dateOnly(cur.tx_date) === dateOnly(tx.txDate) &&
       cur.customer_name === tx.customerName &&
       cur.product_summary === tx.productSummary &&
-      cur.external_id === tx.externalId
+      cur.external_id === tx.externalId &&
+      (!resolvedCustId || cur.customer_id === resolvedCustId)
 
     if (same) return 0
 
     await centralClient.query(
       `UPDATE public.transactions
-          SET status = $1, amount = $2, subtotal = $3, tax_amount = $4, tx_date = $5, customer_name = $6,
-              product_summary = $7, items_count = $8, payment_method = $9,
-              external_source = $10, external_id = $11, updated_by = $12
-        WHERE id = $13`,
+          SET invoice_no = $1, status = $2, amount = $3, subtotal = $4, tax_amount = $5, tx_date = $6,
+              customer_id = COALESCE($7, customer_id), customer_name = $8,
+              product_summary = $9, items_count = $10, payment_method = $11,
+              external_source = $12, external_id = $13, updated_by = $14
+        WHERE id = $15`,
       [
-        tx.status, tx.amount, tx.subtotal, tx.taxAmount, tx.txDate, tx.customerName,
+        tx.invoiceNo, tx.status, tx.amount, tx.subtotal, tx.taxAmount, tx.txDate,
+        resolvedCustId, tx.customerName,
         tx.productSummary, tx.itemsCount, tx.paymentMethod, tx.externalSource, tx.externalId,
         `${tx.externalSource}-sync`, cur.id,
       ]
     )
+    if (Array.isArray(tx.items) && tx.items.length > 0) {
+      const { rows: existingItems } = await centralClient.query('SELECT COUNT(*)::int AS c FROM public.transaction_items WHERE transaction_id = $1', [cur.id])
+      if ((existingItems[0]?.c || 0) === 0) {
+        for (const it of tx.items) {
+          const { rows: prodMatch } = await centralClient.query(
+            'SELECT id FROM public.products WHERE org_id = $1 AND lower(name) = lower($2) LIMIT 1',
+            [orgRow.id, it.productName || '']
+          )
+          await centralClient.query(
+            `INSERT INTO public.transaction_items (transaction_id, product_id, product_name, division, qty, unit_price, line_total)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [cur.id, prodMatch[0]?.id || null, it.productName, orgRow.name, it.qty, it.unitPrice, it.lineTotal]
+          )
+        }
+      }
+    }
     changedTables.add('transactions')
     changedTables.add('organizations')
     return 1
@@ -498,7 +545,7 @@ async function upsertTransaction(centralClient, orgRow, tx, changedTables) {
      ON CONFLICT (invoice_no) DO UPDATE SET external_source = EXCLUDED.external_source, external_id = EXCLUDED.external_id
      RETURNING id`,
     [
-      tx.invoiceNo, orgRow.id, orgRow.name, custRow[0]?.id || null, tx.customerName,
+      tx.invoiceNo, orgRow.id, orgRow.name, resolvedCustId, tx.customerName,
       tx.productSummary, orgRow.name, tx.txDate, tx.itemsCount, tx.subtotal, tx.taxAmount,
       tx.amount, tx.paymentMethod, tx.status, tx.externalSource, tx.externalId, `${tx.externalSource}-sync`,
     ]
@@ -569,32 +616,61 @@ async function recalcCustomerStats(centralClient, orgRow, changedTables) {
     'SELECT id, name, orders, total, last_order FROM public.customers WHERE $1::uuid = org_id OR $1::uuid = ANY(org_ids)',
     [orgRow.id]
   )
-  let updated = 0
-  for (const c of custRows) {
-    const { rows: aggRows } = await centralClient.query(
-      `SELECT COUNT(*)::int AS orders,
-              COALESCE(ROUND(SUM(amount)::numeric, 2), 0) AS total,
-              MAX(tx_date) AS last_order
-         FROM public.transactions
-        WHERE status = 'Success'
-          AND (customer_id = $1 OR lower(customer_name) = lower($2))`,
-      [c.id, c.name || '']
-    )
-    const agg = aggRows[0] || { orders: 0, total: 0, last_order: null }
-    const nextOrders = Number(agg.orders || 0)
-    const nextTotal = Math.round(Number(agg.total || 0) * 100) / 100
-    const nextLast = agg.last_order || c.last_order || 'Today'
-    const curTotal = Math.round(Number(c.total || 0) * 100) / 100
-    if (Number(c.orders || 0) !== nextOrders || curTotal !== nextTotal || (agg.last_order && c.last_order !== nextLast)) {
-      await centralClient.query(
-        'UPDATE public.customers SET orders = $1, total = $2, last_order = $3 WHERE id = $4',
-        [nextOrders, nextTotal, nextLast, c.id]
-      )
-      changedTables.add('customers')
-      updated += 1
+  const { rows: txRows } = await centralClient.query(
+    `SELECT id, customer_id, customer_name, amount, tx_date
+       FROM public.transactions
+      WHERE status = 'Success'
+        AND (customer_id IS NOT NULL OR customer_name IS NOT NULL)`
+  )
+  const txByCustomerId = new Map()
+  const txByCustomerName = new Map()
+  for (const tx of txRows) {
+    if (tx.customer_id) {
+      const list = txByCustomerId.get(String(tx.customer_id)) || []
+      list.push(tx)
+      txByCustomerId.set(String(tx.customer_id), list)
+    }
+    const name = String(tx.customer_name || '').trim().toLowerCase()
+    if (name) {
+      const list = txByCustomerName.get(name) || []
+      list.push(tx)
+      txByCustomerName.set(name, list)
     }
   }
-  return updated
+
+  const updates = []
+  for (const c of custRows) {
+    const txMap = new Map()
+    for (const tx of txByCustomerId.get(String(c.id)) || []) txMap.set(String(tx.id), tx)
+    for (const tx of txByCustomerName.get(String(c.name || '').trim().toLowerCase()) || []) txMap.set(String(tx.id), tx)
+    const rows = [...txMap.values()]
+    const nextOrders = rows.length
+    const nextTotal = Math.round(rows.reduce((sum, tx) => sum + Number(tx.amount || 0), 0) * 100) / 100
+    const dates = rows.map(tx => tx.tx_date).filter(Boolean).sort()
+    const nextLast = dates.length ? dates[dates.length - 1] : c.last_order || 'Today'
+    const curTotal = Math.round(Number(c.total || 0) * 100) / 100
+    if (
+      Number(c.orders || 0) !== nextOrders ||
+      curTotal !== nextTotal ||
+      (dates.length && c.last_order !== nextLast)
+    ) {
+      updates.push({ id: c.id, orders: nextOrders, total: nextTotal, last_order: nextLast })
+    }
+  }
+
+  if (updates.length > 0) {
+    await centralClient.query(
+      `UPDATE public.customers AS c
+          SET orders = v.orders,
+              total = v.total,
+              last_order = v.last_order
+         FROM jsonb_to_recordset($1::jsonb) AS v(id uuid, orders int, total numeric, last_order text)
+        WHERE c.id = v.id`,
+      [JSON.stringify(updates)]
+    )
+    changedTables.add('customers')
+  }
+  return updates.length
 }
 
 async function pullBeadOrg(centralClient, orgClient, orgRow, cfg, changedTables) {
@@ -703,6 +779,7 @@ async function pullBeadOrg(centralClient, orgClient, orgRow, cfg, changedTables)
   if (has.has('orders')) {
     const { rows: orders } = await orgClient.query('SELECT * FROM public.orders ORDER BY id ASC')
     const { rows: orderItems } = has.has('order_items') ? await orgClient.query('SELECT * FROM public.order_items ORDER BY id ASC') : { rows: [] }
+    const custLookup = await loadCustomerLookup(centralClient)
     const seenTx = new Set()
     for (const ord of orders) {
       const extId = `order-${ord.id}`
@@ -739,7 +816,7 @@ async function pullBeadOrg(centralClient, orgClient, orgRow, cfg, changedTables)
           unitPrice: Number(i.unit_price || 0),
           lineTotal: Number(i.line_total || 0),
         })),
-      }, changedTables)
+      }, changedTables, null, custLookup)
     }
     count += await reconcileDeletedExternalRows(centralClient, 'transactions', orgRow, 'bead', seenTx, changedTables)
   }
@@ -896,6 +973,11 @@ async function pullCrochetOrg(centralClient, orgClient, orgRow, cfg, changedTabl
   }
 
   if (has.has('raw_materials')) {
+    const supplierById = new Map()
+    if (has.has('suppliers')) {
+      const { rows: supRows } = await orgClient.query('SELECT supplier_id, supplier_name FROM public.suppliers')
+      for (const s of supRows) supplierById.set(String(s.supplier_id), s.supplier_name || '')
+    }
     const { rows } = await orgClient.query('SELECT * FROM public.raw_materials ORDER BY id ASC')
     const seen = new Set()
     for (const r of rows) {
@@ -903,15 +985,18 @@ async function pullCrochetOrg(centralClient, orgClient, orgRow, cfg, changedTabl
       seen.add(extId)
       const reorder = Number(r['re-order_level'] ?? 10)
       const image = await mirrorOrgImageToStorage(r.material_image || '', 'materials', 'crochet')
-      let varStock = 0
-      try {
-        const parsed = typeof r.material_variation === 'string' && r.material_variation.trim().startsWith('[')
-          ? JSON.parse(r.material_variation)
-          : (Array.isArray(r.material_variation) ? r.material_variation : [])
-        if (Array.isArray(parsed)) {
-          varStock = parsed.reduce((s, v) => s + (Number(v?.quantity ?? v?.qty ?? v?.stock) || 0), 0)
-        }
-      } catch {}
+      let varStock = r.variation_quantity !== null && r.variation_quantity !== undefined ? Number(r.variation_quantity) : null
+      if (varStock === null || Number.isNaN(varStock)) {
+        varStock = 0
+        try {
+          const parsed = typeof r.material_variation === 'string' && r.material_variation.trim().startsWith('[')
+            ? JSON.parse(r.material_variation)
+            : (Array.isArray(r.material_variation) ? r.material_variation : [])
+          if (Array.isArray(parsed)) {
+            varStock = parsed.reduce((s, v) => s + (Number(v?.quantity ?? v?.qty ?? v?.stock) || 0), 0)
+          }
+        } catch {}
+      }
       count += await upsertInventoryOrMaterial(centralClient, 'raw_materials', orgRow, {
         externalSource: 'crochet',
         externalId: extId,
@@ -920,8 +1005,8 @@ async function pullCrochetOrg(centralClient, orgClient, orgRow, cfg, changedTabl
         category: r.material_category || 'Yarn',
         stock: varStock,
         reorder,
-        unit: 'packs',
-        supplier: '',
+        unit: r.material_unit || 'packs',
+        supplier: supplierById.get(String(r.supplier_id || '')) || '',
         status: computeInventoryStatus(varStock, reorder),
         image,
       }, changedTables)
@@ -931,33 +1016,83 @@ async function pullCrochetOrg(centralClient, orgClient, orgRow, cfg, changedTabl
 
   if (has.has('transactions')) {
     const { rows: txs } = await orgClient.query('SELECT * FROM public.transactions ORDER BY created_at ASC')
-    const { rows: items } = has.has('transaction_items') ? await orgClient.query('SELECT * FROM public.transaction_items') : { rows: [] }
+    const hasDetails = has.has('transaction_details')
+    const hasItems = has.has('transaction_items')
+    const { rows: details } = hasDetails
+      ? await orgClient.query('SELECT * FROM public.transaction_details ORDER BY detail_id ASC')
+      : (hasItems ? await orgClient.query('SELECT * FROM public.transaction_items') : { rows: [] })
+
+    const custById = new Map()
+    if (has.has('customer_management')) {
+      const { rows: cm } = await orgClient.query('SELECT customer_id, customer_name, customer_email FROM public.customer_management')
+      for (const c of cm) custById.set(String(c.customer_id), c)
+    }
+    const pmNameById = new Map()
+    if (has.has('product_management')) {
+      const { rows: pm } = await orgClient.query('SELECT product_id, product_name FROM public.product_management')
+      for (const p of pm) pmNameById.set(String(p.product_id), p.product_name)
+    }
+    const custLookup = await loadCustomerLookup(centralClient)
+
     const seenTx = new Set()
     for (const t of txs) {
-      const extId = String(t.id)
+      const rawId = t.transaction_id ?? t.id
+      if (rawId === null || rawId === undefined) continue
+      const extId = String(rawId)
       seenTx.add(extId)
-      const lineItems = items.filter(i => String(i.transaction_id) === extId)
+
+      const lineItems = details.filter(i => String(i.transaction_id) === extId)
+      const cust = custById.get(String(t.customer_id || ''))
+      const rawStatus = String(t.order_status || t.status || '').toLowerCase()
+      const status = ['cancelled', 'failed'].includes(rawStatus)
+        ? 'Failed'
+        : ['confirmed', 'completed', 'delivered', 'paid', 'success'].includes(rawStatus)
+          ? 'Success'
+          : 'Pending'
+
+      const mappedItems = lineItems.map(li => {
+        const baseName = li.product_name || pmNameById.get(String(li.product_id || '')) || 'Crochet Item'
+        const productName = li.variation_name && !baseName.includes(li.variation_name)
+          ? `${baseName} (${li.variation_name})`
+          : baseName
+        const qty = Number(li.quantity ?? li.qty ?? 1)
+        const unitPrice = Number(li.unit_price ?? 0)
+        const lineTotal = Number(li.line_total ?? Math.round(qty * unitPrice * 100) / 100)
+        return { productName, qty, unitPrice, lineTotal }
+      })
+
+      const itemsCount = mappedItems.length > 0
+        ? mappedItems.reduce((sum, li) => sum + li.qty, 0)
+        : Number(t.items_count || 1)
+      const productSummary = mappedItems.length > 1
+        ? `${mappedItems[0].productName} (+${mappedItems.length - 1} more)`
+        : (mappedItems[0]?.productName || t.product_summary || `Crochet Order #${extId}`)
+      const amount = Number(t.total_amount ?? t.amount ?? 0)
+      const subtotal = t.subtotal !== undefined && t.subtotal !== null
+        ? Number(t.subtotal)
+        : Math.round((amount / 1.12) * 100) / 100
+      const taxAmount = t.tax_amount !== undefined && t.tax_amount !== null
+        ? Number(t.tax_amount)
+        : Math.max(0, Math.round((amount - subtotal) * 100) / 100)
+      const txDate = t.tx_date || (t.created_at ? new Date(t.created_at).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10))
+      const invoiceNo = (t.txn_code && String(t.txn_code).trim()) || t.invoice_no || `CR-${extId}`
+
       count += await upsertTransaction(centralClient, orgRow, {
         externalSource: 'crochet',
         externalId: extId,
-        invoiceNo: t.invoice_no || `CR-${extId}`,
-        customerEmail: '',
-        customerName: t.customer_name || 'Customer',
-        productSummary: t.product_summary || 'Order Items',
-        txDate: t.tx_date || new Date().toISOString().slice(0, 10),
-        itemsCount: Number(t.items_count || 1),
-        subtotal: Number(t.subtotal || t.amount || 0),
-        taxAmount: Number(t.tax_amount || 0),
-        amount: Number(t.amount || 0),
+        invoiceNo,
+        customerEmail: cust?.customer_email || '',
+        customerName: cust?.customer_name || t.customer_name || 'Customer',
+        productSummary,
+        txDate,
+        itemsCount,
+        subtotal,
+        taxAmount,
+        amount,
         paymentMethod: t.payment_method || 'Cash',
-        status: ['Success', 'Pending', 'Failed'].includes(t.status) ? t.status : 'Pending',
-        items: lineItems.map(li => ({
-          productName: li.product_name,
-          qty: Number(li.qty || 1),
-          unitPrice: Number(li.unit_price || 0),
-          lineTotal: Number(li.line_total || 0),
-        })),
-      }, changedTables)
+        status,
+        items: mappedItems,
+      }, changedTables, null, custLookup)
     }
     count += await reconcileDeletedExternalRows(centralClient, 'transactions', orgRow, 'crochet', seenTx, changedTables)
   }
@@ -1050,11 +1185,24 @@ async function pullClayOrg(centralClient, orgClient, orgRow, cfg, changedTables)
   if (has.has('orders')) {
     const { rows: orders } = await orgClient.query('SELECT * FROM public.orders ORDER BY created_at ASC')
     const { rows: orderItems } = has.has('order_items') ? await orgClient.query('SELECT * FROM public.order_items ORDER BY created_at ASC') : { rows: [] }
+    const itemsByOrderId = new Map()
+    for (const item of orderItems) {
+      const key = String(item.order_id)
+      const list = itemsByOrderId.get(key) || []
+      list.push(item)
+      itemsByOrderId.set(key, list)
+    }
+    const custLookup = await loadCustomerLookup(centralClient)
+    const { rows: centralTxRows } = await centralClient.query(
+      'SELECT * FROM public.transactions WHERE org_id = $1 AND external_source = $2',
+      [orgRow.id, 'clay']
+    )
+    const centralTxByExtId = new Map(centralTxRows.map(row => [String(row.external_id), row]))
     const seenTx = new Set()
     for (const ord of orders) {
       const extId = String(ord.order_id)
       seenTx.add(extId)
-      const items = orderItems.filter(i => String(i.order_id) === extId)
+      const items = itemsByOrderId.get(extId) || []
       const rawStatus = String(ord.status || '').toLowerCase()
       const status = (rawStatus === 'cancelled' || rawStatus === 'failed') ? 'Failed'
         : (['delivered', 'completed', 'paid', 'success'].includes(rawStatus)) ? 'Success' : 'Pending'
@@ -1085,7 +1233,7 @@ async function pullClayOrg(centralClient, orgClient, orgRow, cfg, changedTables)
           unitPrice: Number(i.unit_price || 0),
           lineTotal: Math.round(Number(i.quantity || 1) * Number(i.unit_price || 0) * 100) / 100,
         })),
-      }, changedTables)
+      }, changedTables, centralTxByExtId, custLookup)
     }
     count += await reconcileDeletedExternalRows(centralClient, 'transactions', orgRow, 'clay', seenTx, changedTables)
   }
@@ -1101,7 +1249,7 @@ async function syncOrgByDbKey(dbKey, triggerType = 'interval') {
   if (activeOrgSyncs.has(dbKey)) return activeOrgSyncs.get(dbKey)
 
   const work = (async () => {
-    const centralPool = getPgPool(process.env.SUPABASE_DB_URL)
+    const centralPool = getSyncCentralPool(dbKey)
     const orgPool = getPgPool(cfg.dbUrl)
     const changedTables = new Set()
     let orgRow = null
@@ -1155,6 +1303,34 @@ async function syncOrgByDbKey(dbKey, triggerType = 'interval') {
             leadTimeDays: Number(row.lead_time_days ?? 0),
             isActive: row.is_active !== false,
           }))
+        } else if (cfg.dbKey === 'clay') {
+          const { rows } = await orgPool.query('SELECT * FROM public.suppliers ORDER BY supplier_id ASC')
+          sourceRows = rows.map(row => {
+            const leadTime = String(row.lead_time || '').match(/\d+/)?.[0]
+            const notes = [
+              row.supplier_category,
+              row.company,
+              row.unit_price_list,
+              row.minimum_order_quantity ? `Minimum order quantity: ${row.minimum_order_quantity}` : '',
+              row.lead_time ? `Lead time: ${row.lead_time}` : '',
+              row.notes,
+            ].filter(Boolean).join(' · ')
+            return {
+              sourceId: String(row.supplier_id),
+              externalId: `clay:supplier:${row.supplier_id}`,
+              name: String(row.supplier_name || '').trim(),
+              contactPerson: String(row.contact_person || '').trim(),
+              email: String(row.email || '').trim(),
+              phone: String(row.contact_number || '').trim(),
+              address: String(row.complete_address || '').trim(),
+              notes,
+              platformOrLink: '',
+              materialFocus: String(row.materials_supplied || '').trim(),
+              paymentTerms: String(row.payment_terms || '').trim(),
+              leadTimeDays: Number(leadTime || 0),
+              isActive: String(row.status || '').trim().toLowerCase() === 'active',
+            }
+          })
         } else {
           const sourceColumn = cfg.dbKey === 'bead' ? 'supplier' : 'supplier_name'
           const sourceTable = cfg.dbKey === 'bead' ? 'materials' : 'raw_materials'
@@ -1304,6 +1480,7 @@ async function syncOrgByDbKey(dbKey, triggerType = 'interval') {
       return { org: orgRow.name, orgId: orgRow.id, recordsSynced, tablesChanged: [...changedTables] }
     } catch (err) {
       console.warn(`[sync ${cfg.orgName}] (${triggerType}) error:`, err.message)
+      console.warn(err.stack)
       await writeSyncLog({
         orgId: orgRow?.id || null,
         orgName: orgRow?.name || cfg.orgName,

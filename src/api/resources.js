@@ -44,7 +44,7 @@ export const customersApi = {
 }
 
 export const transactionsApi = {
-  list: () => apiFetch('/transactions'),
+  list: ({ summary = false } = {}) => apiFetch(summary ? '/transactions?summary=true' : '/transactions'),
   create: (body) => apiFetch('/transactions', { method: 'POST', body }),
   updateStatus: (id, status) => apiFetch(`/transactions/${id}/status`, { method: 'PATCH', body: { status } }),
   remove: (id) => apiFetch(`/transactions/${id}`, { method: 'DELETE' }),
@@ -74,7 +74,7 @@ export const suppliersApi = {
 }
 
 export const notificationsApi = {
-  list: () => apiFetch('/notifications'),
+  list: () => apiFetch('/notifications?limit=100'),
   create: (body) => apiFetch('/notifications', { method: 'POST', body }),
   markRead: (id) => apiFetch(`/notifications/${id}/read`, { method: 'PATCH' }),
   markAllRead: () => apiFetch('/notifications/read-all', { method: 'PATCH' }),

@@ -12,9 +12,11 @@ import { sendNotificationEmailIfEnabled } from '../lib/mailer.js'
 import { mapNotification } from '../utils/mappers.js'
 import { assertValidUuid, formatTimeLabel, writeAuditLog } from '../utils/helpers.js'
 
-export async function listNotifications(_req, res, next) {
+export async function listNotifications(req, res, next) {
   try {
-    const data = await listInternalNotifications()
+    const requested = Number(req.query?.limit || 100)
+    const limit = Math.min(200, Math.max(1, Number.isFinite(requested) ? Math.floor(requested) : 100))
+    const data = await listInternalNotifications(limit)
     res.json({ notifications: data.map(mapNotification) })
   } catch (err) {
     next(err)

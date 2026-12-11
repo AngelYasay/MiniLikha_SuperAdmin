@@ -1,4 +1,5 @@
 import { ensureSupabase, fetchAllRows } from '../lib/supabase.js'
+import { queryCentral } from '../lib/internalDb.js'
 import { broadcastChange } from '../lib/realtime.js'
 import { pushChangeToOrgDb } from '../lib/orgSync.js'
 import { actorName, assertOrgAccess, getUserOrgIds, isSuperAdmin } from '../middleware/auth.js'
@@ -47,19 +48,39 @@ async function recalcCustomerStatsForRef(sb, customerId, customerName, actor) {
 
 export async function listTransactions(req, res, next) {
   try {
-    const sb = ensureSupabase()
     const allowed = !isSuperAdmin(req.user) ? [...getUserOrgIds(req.user)] : null
     if (allowed && allowed.length === 0) return res.json({ transactions: [] })
     const filterOrgId = req.query?.orgId ? String(req.query.orgId).trim() : null
-    const data = await fetchAllRows(() => {
-      let q = sb.from('transactions').select('*, transaction_items(*)').order('created_at', { ascending: false })
-      if (allowed) q = q.in('org_id', allowed)
-      if (filterOrgId) q = q.eq('org_id', filterOrgId)
-      return q
-    })
+    const summary = req.query?.summary === 'true'
+    const data = await queryCentral(
+      `SELECT *
+         FROM public.transactions
+        WHERE ($1::uuid[] IS NULL OR org_id = ANY($1::uuid[]))
+          AND ($2::text IS NULL OR org_id::text = $2)
+        ORDER BY created_at DESC`,
+      [allowed, filterOrgId]
+    )
+
+    const itemsByTx = new Map()
+    if (!summary && data.length > 0) {
+      const txIds = data.map(row => row.id)
+      const itemRows = await queryCentral(
+        `SELECT *
+           FROM public.transaction_items
+          WHERE transaction_id = ANY($1::uuid[])
+          ORDER BY created_at ASC`,
+        [txIds]
+      )
+      for (const item of itemRows) {
+        const key = String(item.transaction_id)
+        const list = itemsByTx.get(key) || []
+        list.push(item)
+        itemsByTx.set(key, list)
+      }
+    }
 
     res.json({
-      transactions: data.map(row => mapTransaction(row, row.transaction_items || [])),
+      transactions: data.map(row => mapTransaction(row, itemsByTx.get(String(row.id)) || [])),
     })
   } catch (err) {
     next(err)
